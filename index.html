@@ -8254,7 +8254,7 @@ function openFriendChat(id,btn){
   if(busy||document.hidden)return;
   busy=true;
   try{
-   let query=supabaseClient.from('studyhub_dm').select('id,sender,body,picture,sent_at').or('and(sender.eq.'+me+',recipient.eq.'+id+'),and(sender.eq.'+id+',recipient.eq.'+me+')');
+   let query=supabaseClient.from('studyhub_dm').select('*').or('and(sender.eq.'+me+',recipient.eq.'+id+'),and(sender.eq.'+id+',recipient.eq.'+me+')');
    if(back)query=query.lt('sent_at',oldest);else if(cursor)query=query.gt('sent_at',cursor);
    const {data,error}=await query.order('sent_at',{ascending:!back&&!!cursor}).limit(25);
    if(error)throw error;
@@ -8268,6 +8268,20 @@ function openFriendChat(id,btn){
     const msg=document.createElement('div');msg.className=row.sender===me?'mine':'theirs';
     msg.dataset.body=row.body;msg.textContent=row.body;
     if(row.sender!==me)msg.prepend(face());
+    if(row.lobby_id||row.party_link){
+     const link=document.createElement('button');link.className='btn primary';
+     link.textContent=row.sender===me?'Open lobby':'Join friend’s lobby';
+     link.onclick=async()=>{
+      link.disabled=true;
+      try{
+       if(row.party_link){await openChatParty(row.id,null,form);return}
+       const lobby=await chatCall(row.sender===me?'read':'join',row.lobby_id);
+       if(form.isConnected&&ui('dialog').open)enterChatLobby(lobby);
+      }catch(err){status.textContent=err.message}
+      finally{link.disabled=false}
+     };
+     msg.replaceChildren(document.createTextNode(row.party_link?row.body:'Online 1v1 · '+row.body),document.createElement('br'),link);
+    }
     if(row.picture?.startsWith('data:image/jpeg;base64,')){
      msg.dataset.photo='yes';
      const img=document.createElement('img');img.src=row.picture;img.alt='Shared photo';msg.append(img);
@@ -8307,37 +8321,84 @@ function openFriendChat(id,btn){
  };
  ui('#invite').onclick=()=>{
   clearInterval(timer);
-  modal('Invite '+esc(name),'<form id="room-invite" class="stack"><label>Your open rooms<select required name="target"></select></label><p role="status"></p><div class="row"><button type="button" class="btn">Refresh</button><button class="btn primary" disabled>Send invite</button></div></form>');
-  const f=ui('#room-invite'),select=f.elements.target,notice=f.querySelector('[role=status]'),[refresh,send]=f.querySelectorAll('button');
-  let rooms=[];
-  async function load(){
-   refresh.disabled=send.disabled=true;notice.textContent='Checking your rooms…';select.replaceChildren();rooms=[];
-   try{
-    const results=await Promise.all([false,true].map(p_party=>supabaseClient.rpc('studyhub_available_rooms',{p_party})));
-    results.forEach(({data,error},i)=>{
-     if(error)throw error;
-     for(const r of data||[])if(r.mine&&r.players<r.capacity){
-      select.add(new Option((i?'Party Hub':'1v1')+' · '+r.game_key.replaceAll('_',' ')+' · '+r.room_code,String(rooms.length)));
-      rooms.push({...r,kind:i?'party_hub':'classic_1v1'});
-     }
-    });
-    send.disabled=!rooms.length;
-    notice.textContent=rooms.length?'Invites last 10 minutes. Keep your room open.':'Create a waiting room in Game Center or Party Hub first, then return to chat.';
-   }catch{notice.textContent='Could not check your rooms. Refresh to retry.'}
-   finally{refresh.disabled=false}
-  }
-  refresh.onclick=load;load();
+  modal('Invite '+esc(name),'<form id="room-invite" class="stack"><label>Mode<select name="mode"><option value="duel">Online 1v1</option><option value="party">Party Hub</option></select></label><label>Game<select name="game"></select></label><p role="status"></p><button class="btn primary">Send invite &amp; open lobby</button></form>');
+  const f=ui('#room-invite'),{mode,game}=f.elements,notice=f.querySelector('p'),send=f.querySelector('button');
+  mode.onchange=()=>{
+   game.replaceChildren();
+   const party=mode.value==='party';
+   const games=party?{draw_guess:'Draw & Guess',word_chain:'Word Chain',code_breaker:'Code Breaker',bingo:'Bingo',pinoy_henyo:'Pinoy Henyo'}:chatGames;
+   for(const [key,label] of Object.entries(games))game.add(new Option(label,key));
+   notice.textContent=party?'Open a new group lobby. Invite more players there.':'Edit match settings in the lobby. Both players must be ready.';
+  };
+  mode.onchange();
   f.onsubmit=async e=>{
-   e.preventDefault();const r=rooms[select.value];if(!r||send.disabled)return;
-   refresh.disabled=send.disabled=true;
+   e.preventDefault();if(send.disabled)return;send.disabled=true;
    try{
-    const {error}=await supabaseClient.rpc('studyhub_match_invite_send',{p_friend_user_id:id,p_game_key:r.game_key,p_room_code:r.room_code,p_room_kind:r.kind});
-    if(error)throw error;
-    if(f.isConnected){closeModal();hubNotify('Invitation sent')}
-   }catch(err){notice.textContent=err.message||'Unable to invite. Try refreshing.'}
-   finally{refresh.disabled=send.disabled=false}
+    if(mode.value==='party')await openChatParty(id,game.value,f);
+    else{
+     const lobby=await chatCall('invite',id,{p_game:game.value});
+     if(f.isConnected&&ui('dialog').open)enterChatLobby(lobby);
+    }
+   }catch(err){notice.textContent=err.message}
+   finally{send.disabled=false}
   };
  };
+}
+async function openChatParty(id,game,form){
+ const {data,error}=await supabaseClient.rpc('sh_chat_party',{p_id:id,p_game:game});
+ if(error)throw error;
+ if(form.isConnected&&ui('dialog').open){closeModal();await openStudyHubPrivateRoom(data)}
+}
+const chatGames={draw_guess:'Draw & Guess',code_breaker:'Code Breaker',ttt:'Tic-Tac-Toe',minus1:'Minus One',simon:'Simon Says'};
+function chatGameOptions(select){
+ for(const [k,v] of Object.entries(chatGames))select.add(new Option(v,k));
+}
+async function chatCall(action,id,params={}){
+ const {data,error}=await supabaseClient.rpc('sh_chat_lobby',{p_action:action,p_id:id,...params});
+ if(error)throw error;
+ return data;
+}
+async function enterChatLobby(row){
+ const host=row.mine,me=currentUser.id;
+ modal('Friend match','<section id="friend-lobby" class="stack"><p class="summary"></p><div class="settings stack"><label>Game<select></select></label><label>Rounds<input type="number" min="1" max="20"></label><label>Seconds per turn<input type="number" min="10" max="180"></label><button class="btn" data-op="save">Save settings</button></div><p class="seats"></p><button class="btn primary" data-op="ready">Ready</button><button class="btn primary" data-op="start">Start match</button><button class="btn" data-op="close">Cancel invitation</button><small role="status"></small></section>');
+ const panel=ui('#friend-lobby'),q=s=>panel.querySelector(s),game=q('select'),[rounds,seconds]=panel.querySelectorAll('input'),status=q('small'),ready=q('[data-op=ready]'),start=q('[data-op=start]');
+ const live=()=>panel.isConnected&&panel.closest('dialog')?.open&&currentUser?.id===me;
+ let busy=false,dirty=false;
+ chatGameOptions(game);game.value=row.game;rounds.value=row.rounds;seconds.value=row.seconds;
+ q('.settings').hidden=!host;q('[data-op=close]').textContent=host?'Cancel invitation':'Decline & leave';
+ function paint(){
+  q('.summary').textContent=chatGames[row.game]+' · '+row.rounds+' rounds'+(['draw_guess','code_breaker'].includes(row.game)?' · '+row.seconds+'s per turn':'');
+  seconds.parentElement.hidden=!['draw_guess','code_breaker'].includes(game.value);
+  q('.seats').textContent='Host · '+(row.host_ready?'Ready':'Not ready')+'   /   Guest · '+(!row.joined?'Invited':row.guest_ready?'Ready':'Not ready');
+  ready.textContent=(host?row.host_ready:row.guest_ready)?'Undo ready':'Ready';
+  ready.disabled=dirty;start.hidden=!host;start.disabled=dirty||!row.host_ready||!row.guest_ready;
+ }
+ q('.settings').oninput=()=>{dirty=true;status.textContent='Save changes before confirming. Both players must ready again.';paint()};
+ async function act(action){
+  if(!live()){clearInterval(timer);return}
+  if(busy)return;
+  busy=true;
+  try{
+   if(action==='ready'&&(host?row.host_ready:row.guest_ready))action='unready';
+   if(action==='save'&&(!rounds.reportValidity()||!seconds.reportValidity()))return;
+   row=await chatCall(action,row.id,{p_revision:row.revision,...(action==='save'?{p_game:game.value,p_rounds:+rounds.value,p_seconds:+seconds.value}:{})});
+   if(!live())return;
+   if(action==='close'){clearInterval(timer);closeModal();return}
+   if(action==='save')dirty=false;
+   if(!dirty)status.textContent='Invitation expires at '+new Date(row.expires).toLocaleTimeString();
+   if(row.code){
+    clearInterval(timer);closeModal();shArcadeRoomData=null;
+    await openArcadeRoomLobby(row.code);return;
+   }
+   paint();
+  }catch(e){
+   status.textContent=e.message;
+   if(/expired|closed|ended|unavailable/i.test(e.message)){clearInterval(timer);panel.querySelectorAll('button').forEach(b=>b.disabled=true)}
+  }finally{busy=false}
+ }
+ panel.querySelectorAll('button').forEach(b=>b.onclick=()=>act(b.dataset.op));
+ const timer=setInterval(()=>{if(!live())clearInterval(timer);else if(!document.hidden)act('read')},2500);
+ paint();act('read');
 }
 
 </script>
@@ -9544,6 +9605,12 @@ body.dark dialog :is(input,textarea)::placeholder{color:var(--sub);opacity:1}
 body.dark dialog :is(#dm-options,#dm-filter,#dm) .btn:not(.primary),body.dark #dm-more{color:var(--txt)!important;background:var(--surface2)!important}
 body.dark #messages>div{background:var(--surface2)!important}
 body.dark #messages>.mine{background:var(--accent-bg)!important}
+#friend-lobby [hidden]{display:none!important}
+#friend-lobby .summary{font-weight:750;font-size:1.1rem}
+#friend-lobby .seats{padding:14px;background:var(--surface2);border-radius:14px;color:var(--txt)}
+#friend-lobby button:disabled{opacity:.55;cursor:default}
+#friend-lobby label{display:grid;gap:6px}
+#friend-lobby button,#messages button.primary{min-height:44px;white-space:normal}
 </style>
 <div id="frame" hidden><aside id="side"></aside><button id="shade" type="button" aria-label="Close menu" data-do="drawer" hidden></button>
 <div id="content"><header id="bar"></header><main id="page"></main><slot name="classic" hidden></slot></div>
