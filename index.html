@@ -7068,7 +7068,7 @@ shPrivateHandleActiveGame=async function(room){
    // Join and start the shared 10-second countdown in one server-side action.
    const {data,error}=await supabaseClient.rpc('studyhub_arcade_join_newgame_by_code',{p_code:code,p_player_name:identity.name,p_expected_game:game});
    if(error)throw error;
-   if(!data||data.joined===false)throw new Error(data?.message||'Could not join the invited match.');
+   if(!data||data.matched===false||data.joined===false)throw new Error(data?.message||'Could not join the invited match.');
    shArcadeRoomCode=code;shArcadeRoomData=null;
    if(Array.isArray(window.shOnline1v1CodeDraft))window.shOnline1v1CodeDraft=[];
    if(Array.isArray(window.shOnline1v1Strokes))window.shOnline1v1Strokes=[];
@@ -7221,7 +7221,7 @@ shPrivateHandleActiveGame=async function(room){
     setTimeout(()=>window.studyHubLoadInvites?.(),500);
    }
   }catch(err){
-   console.error('StudyHub invitation action failed:',err);
+   console.error('StudyHub invitation action failed:',err);if(!status?.isConnected)hubNotify(err.message||'Could not join. Ask for a new invite.');
    if(status)status.textContent=err?.message||'The action failed. Please try again.';
    buttons.forEach(b=>{b.disabled=false;b.removeAttribute('aria-disabled');});
   }finally{busy=false;}
@@ -8164,14 +8164,14 @@ function friendsTabs(){
 }
 function chatPicture(file){
  return (async()=>{
-  if(!file.type.startsWith('image/')||file.size>10000000)throw Error('Choose a photo smaller than 10 MB.');
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10000000)throw Error('Choose a JPEG, PNG or WebP smaller than 10 MB.');
   const img=await createImageBitmap(file),canvas=document.createElement('canvas');
   const scale=Math.min(1,800/Math.max(img.width,img.height));
   canvas.width=Math.max(1,img.width*scale);canvas.height=Math.max(1,img.height*scale);
   canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);img.close();
   for(const quality of [.78,.6,.4,.25]){
    const url=canvas.toDataURL('image/jpeg',quality);
-   if(url.length<=400000)return url;
+   if(url.length<=100000)return url;
   }
   throw Error('Choose a smaller photo.');
  })();
@@ -8181,13 +8181,48 @@ function openFriendChat(id,btn){
  modal(esc(name),'<div id="messages" role="log">Loading messages…</div><form id="dm"><input name="text" placeholder="Message" maxlength="1500" aria-label="Message"><input hidden disabled name="photo" type="file" accept="image/*" aria-label="Attach photo"><div class="row"><button type="button" id="invite" class="btn">Invite to game</button><button class="btn primary">Send</button></div><small role="status"></small></form>');
  const form=ui('#dm'),box=ui('#messages'),status=form.querySelector('small'),me=currentUser.id;
  const toggle=document.createElement('button');
- toggle.type='button';toggle.className='btn';toggle.hidden=true;form.append(toggle);
+ const source=btn.closest('.sh-friend-card').querySelector('.sh-friend-avatar');
+ function face(){
+  const span=document.createElement('span');span.className='dm-face';span.setAttribute('aria-hidden','true');
+  const img=source?.querySelector('img');
+  if(img)span.append(img.cloneNode());else span.textContent=source?.textContent.trim()||name[0];
+  return span;
+ }
+ const title=ui('#dialog-title');title.prepend(face());
+ title.after(Object.assign(document.createElement('button'),{id:'dm-more',type:'button',className:'btn',textContent:'☰'}));
+ const more=ui('#dm-more');more.setAttribute('aria-label','Chat options');more.setAttribute('aria-expanded','false');
+ box.insertAdjacentHTML('beforebegin','<div id="dm-options" hidden><button class="btn" id="dm-find">Search chat</button><button class="btn" id="dm-media">Shared photos</button><button class="btn" id="dm-attach">Attach photo</button></div><div id="dm-filter" hidden><input type="search" aria-label="Search messages" placeholder="Search messages"><button class="btn">Back</button></div><small id="dm-count" role="status"></small>');
+ const menu=ui('#dm-options'),bar=ui('#dm-filter'),search=bar.querySelector('input'),count=ui('#dm-count');
+ const photo=form.elements.photo;photo.disabled=false;photo.accept='image/jpeg,image/png,image/webp';
+ const attach=document.createElement('button');attach.type='button';attach.className='btn';attach.textContent='＋ Photo';photo.before(attach);
+ attach.onclick=()=>{if(photo.files.length){photo.value='';attach.textContent='＋ Photo'}else photo.click()};
+ photo.onchange=()=>{attach.textContent=photo.files.length?'Remove · '+photo.files[0].name:'＋ Photo'};
+ function options(open){menu.hidden=!open;more.setAttribute('aria-expanded',String(open))}
+ more.onclick=()=>options(menu.hidden);
+ ui('#dm-attach').onclick=()=>{options(false);photo.click()};
+ toggle.type='button';toggle.className='btn';toggle.hidden=true;menu.append(toggle);
+ let mode='';
+ function filter(){
+  let hits=0;
+  for(const m of box.children){
+   m.hidden=mode==='photos'?!m.dataset.photo:!m.dataset.body.toLowerCase().includes(search.value.toLowerCase());
+   if(!m.hidden)hits++;
+  }
+  count.textContent=mode?hits+' '+(mode==='photos'?'photos':'matches')+' in loaded messages':'';
+ }
+ function view(v){
+  options(false);mode=v;bar.hidden=!v;search.hidden=v!=='search';search.value='';filter();
+  if(v==='search')search.focus();
+ }
+ ui('#dm-find').onclick=()=>view('search');ui('#dm-media').onclick=()=>view('photos');
+ bar.querySelector('button').onclick=()=>view('');search.oninput=filter;
  const blocks=()=>supabaseClient.from('studyhub_dm_blocks');
  blocks().select('peer').eq('peer',id).then(({data,error})=>{
   if(error)return;
   let blocked=!!data.length;
   toggle.textContent=blocked?'Unblock chat':'Block chat';toggle.hidden=false;
   toggle.onclick=async()=>{
+   if(!blocked&&!confirm('Block chat with '+name+'? Messages will be hidden until you unblock.'))return;
    toggle.disabled=true;
    const {error}=await (blocked?blocks().delete().eq('peer',id):blocks().insert({peer:id}));
    if(error){status.textContent='Could not update block';toggle.disabled=false;return}
@@ -8210,26 +8245,47 @@ function openFriendChat(id,btn){
  }
  share.onchange=()=>{if(share.value)form.elements.text.value=share.value};
  let cursor='',busy=false;
- async function read(){
+ let oldest='';
+ const older=document.createElement('button');
+ older.type='button';older.className='btn';older.textContent='Load older messages';older.hidden=true;
+ box.before(older);older.onclick=()=>read(true);
+ async function read(back=false){
   if(!form.isConnected||!ui('dialog').open||currentUser?.id!==me){clearInterval(timer);return}
   if(busy||document.hidden)return;
   busy=true;
   try{
    let query=supabaseClient.from('studyhub_dm').select('id,sender,body,picture,sent_at').or('and(sender.eq.'+me+',recipient.eq.'+id+'),and(sender.eq.'+id+',recipient.eq.'+me+')');
-   if(cursor)query=query.gt('sent_at',cursor);
-   const {data,error}=await query.order('sent_at',{ascending:!!cursor}).limit(25);
+   if(back)query=query.lt('sent_at',oldest);else if(cursor)query=query.gt('sent_at',cursor);
+   const {data,error}=await query.order('sent_at',{ascending:!back&&!!cursor}).limit(25);
    if(error)throw error;
-   if(!cursor){box.replaceChildren();data.reverse()}
+   if(!cursor||back){
+    older.hidden=data.length<25;
+    if(data.length)oldest=data[data.length-1].sent_at;
+    if(!back){box.replaceChildren();data.reverse()}
+   }
+   const before=box.scrollHeight;
    for(const row of data){
     const msg=document.createElement('div');msg.className=row.sender===me?'mine':'theirs';
-    msg.textContent=row.body;
+    msg.dataset.body=row.body;msg.textContent=row.body;
+    if(row.sender!==me)msg.prepend(face());
     if(row.picture?.startsWith('data:image/jpeg;base64,')){
+     msg.dataset.photo='yes';
      const img=document.createElement('img');img.src=row.picture;img.alt='Shared photo';msg.append(img);
     }
     const time=document.createElement('small');time.textContent=new Date(row.sent_at).toLocaleString();msg.append(time);
-    box.append(msg);cursor=row.sent_at;
+    if(row.sender!==me){
+     const report=document.createElement('button');report.textContent='Report';time.append(' · ',report);
+     report.onclick=async()=>{
+      if(!confirm('Report this message for review?'))return;
+      report.disabled=true;
+      const {error}=await supabaseClient.rpc('studyhub_report_dm',{p_message:row.id});
+      report.disabled=!!error?false:true;report.textContent=error?'Retry report':'Reported';
+     };
+    }
+    if(back)box.prepend(msg);else{box.append(msg);cursor=row.sent_at;}
    }
-   if(data.length)box.scrollTop=box.scrollHeight;
+   if(data.length)filter();
+   if(back)box.scrollTop+=box.scrollHeight-before;else if(data.length&&!mode)box.scrollTop=box.scrollHeight;
    box.dataset.empty=String(!box.children.length);
   }catch{status.textContent='Cannot load chat. Check the connection and database update.'}
   finally{busy=false}
@@ -8242,35 +8298,47 @@ function openFriendChat(id,btn){
   if(!body&&!file)return;
   const send=form.querySelector('.primary');send.disabled=true;status.textContent='Sending…';
   try{
-   const picture=null;
+   const picture=file?await chatPicture(file):null;
    const {error}=await supabaseClient.from('studyhub_dm').insert({recipient:id,body,picture});
    if(error)throw error;
-   form.reset();status.textContent='';await read();
-  }catch{status.textContent='Not sent. Check your connection, friendship and photo size.'}
+   form.reset();attach.textContent='＋ Photo';view('');status.textContent='';await read();
+  }catch(err){status.textContent=err.message?.startsWith('Choose')?err.message:'Not sent. Check connection, friendship or photo limits (3 per 10 minutes, 10 daily).'}
   finally{send.disabled=false}
  };
  ui('#invite').onclick=()=>{
   clearInterval(timer);
-  modal('Invite '+esc(name),'<form id="room-invite" class="stack"><p>Use the code of your open room.</p><label>Room type<select name="kind"><option value="classic_1v1">Online 1v1</option><option value="party_hub">Party Hub</option></select></label><label>Game<select name="game"></select></label><label>Room code<input required name="code" inputmode="numeric"></label><button class="btn primary">Send invite</button><p role="status"></p></form>');
-  const f=ui('#room-invite'),kind=f.elements.kind;
-  const games={draw_guess:'Draw and Guess',code_breaker:'Code Breaker',bingo:'BINGO',pinoy_henyo:'Pinoy Henyo'};
-  kind.onchange=()=>{
-   const party=kind.value==='party_hub';
-   f.elements.code.pattern=party?'[0-9]{5}':'[0-9]{4}';
-   f.elements.code.placeholder=party?'5 digits':'4 digits';
-   f.elements.game.replaceChildren(...Object.entries({...games,...(party?{word_chain:'Word Chain'}:{quiz:'Quiz Battle',cw:'Connecting Words',wl:'Word Ladder',ttt:'Tic-Tac-Toe',simon:'Simon Says',minus1:'Minus One',pant:'P.A.N.T.'})}).map(([v,t])=>new Option(t,v)));
-  };
-  kind.onchange();
+  modal('Invite '+esc(name),'<form id="room-invite" class="stack"><label>Your open rooms<select required name="target"></select></label><p role="status"></p><div class="row"><button type="button" class="btn">Refresh</button><button class="btn primary" disabled>Send invite</button></div></form>');
+  const f=ui('#room-invite'),select=f.elements.target,notice=f.querySelector('[role=status]'),[refresh,send]=f.querySelectorAll('button');
+  let rooms=[];
+  async function load(){
+   refresh.disabled=send.disabled=true;notice.textContent='Checking your rooms…';select.replaceChildren();rooms=[];
+   try{
+    const results=await Promise.all([false,true].map(p_party=>supabaseClient.rpc('studyhub_available_rooms',{p_party})));
+    results.forEach(({data,error},i)=>{
+     if(error)throw error;
+     for(const r of data||[])if(r.mine&&r.players<r.capacity){
+      select.add(new Option((i?'Party Hub':'1v1')+' · '+r.game_key.replaceAll('_',' ')+' · '+r.room_code,String(rooms.length)));
+      rooms.push({...r,kind:i?'party_hub':'classic_1v1'});
+     }
+    });
+    send.disabled=!rooms.length;
+    notice.textContent=rooms.length?'Invites last 10 minutes. Keep your room open.':'Create a waiting room in Game Center or Party Hub first, then return to chat.';
+   }catch{notice.textContent='Could not check your rooms. Refresh to retry.'}
+   finally{refresh.disabled=false}
+  }
+  refresh.onclick=load;load();
   f.onsubmit=async e=>{
-   e.preventDefault();const send=f.querySelector('button');send.disabled=true;
-   const {error}=await supabaseClient.rpc('studyhub_match_invite_send',{p_friend_user_id:id,p_game_key:f.elements.game.value,p_room_code:f.elements.code.value,p_room_kind:kind.value});
-   send.disabled=false;
-   if(error)f.querySelector('[role=status]').textContent=error.message;
-   else{closeModal();hubNotify('Invitation sent')}
+   e.preventDefault();const r=rooms[select.value];if(!r||send.disabled)return;
+   refresh.disabled=send.disabled=true;
+   try{
+    const {error}=await supabaseClient.rpc('studyhub_match_invite_send',{p_friend_user_id:id,p_game_key:r.game_key,p_room_code:r.room_code,p_room_kind:r.kind});
+    if(error)throw error;
+    if(f.isConnected){closeModal();hubNotify('Invitation sent')}
+   }catch(err){notice.textContent=err.message||'Unable to invite. Try refreshing.'}
+   finally{refresh.disabled=send.disabled=false}
   };
  };
 }
-
 
 </script>
 <script>// The new workspace lives in a shadow root, keeping the game styles out of the study tools.
@@ -9455,6 +9523,27 @@ summary{padding:19px 0;cursor:pointer;font-weight:600}
 dialog .portrait-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(45px,1fr));gap:9px;padding:4px}
 dialog .portrait-options button{border:0;min-height:46px;background:var(--portrait);font-size:26px;border-radius:14px;padding:0;cursor:pointer}
 dialog button[data-portrait][aria-pressed=true]{outline:3px solid var(--accent);outline-offset:2px}
+/* Conversation controls and readable dark surfaces */
+dialog:has(#dm) #dialog-title{display:flex;align-items:center;gap:10px;min-width:0;flex:1;overflow-wrap:anywhere}
+.dm-face{display:inline-grid;vertical-align:middle;place-items:center;width:34px;height:34px;flex:none;border-radius:50%;background:var(--accent-bg);color:var(--txt);overflow:hidden}
+#messages .dm-face img,.dm-face img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+#messages .theirs{margin-left:42px;position:relative;max-width:calc(100% - 48px)}
+#messages .theirs .dm-face{position:absolute;left:-42px;top:0}
+#messages>div{flex-shrink:0}
+#messages small button{color:inherit;background:none;border:none;cursor:pointer;padding:6px}
+#dm-options:not([hidden]),#dm-filter:not([hidden]){display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+#dm-filter input{flex:1;min-width:0}
+#dm-count:not(:empty){display:block;margin-bottom:10px}
+#dm :is(button,input,select){max-width:100%;min-width:0;overflow-wrap:anywhere}
+#dm{grid-template-columns:minmax(0,1fr)}
+#dm .row{flex-wrap:wrap}
+dialog:has(#dm) [hidden]{display:none!important}
+body.dark dialog:has(#dm),body.dark :is(#messages>div,#messages small,#dm-count,#dm small,#dialog-title,.sh-friend-meta b,.sh-friend-meta small,.friends-tabs button:not([aria-pressed=true])){color:var(--txt)!important}
+body.dark :is(dialog,.sh-friends-grid) :is(input:not([type=checkbox]),select,textarea,option){background:var(--surface2)!important;color:var(--txt)!important}
+body.dark dialog :is(input,textarea)::placeholder{color:var(--sub);opacity:1}
+body.dark dialog :is(#dm-options,#dm-filter,#dm) .btn:not(.primary),body.dark #dm-more{color:var(--txt)!important;background:var(--surface2)!important}
+body.dark #messages>div{background:var(--surface2)!important}
+body.dark #messages>.mine{background:var(--accent-bg)!important}
 </style>
 <div id="frame" hidden><aside id="side"></aside><button id="shade" type="button" aria-label="Close menu" data-do="drawer" hidden></button>
 <div id="content"><header id="bar"></header><main id="page"></main><slot name="classic" hidden></slot></div>
