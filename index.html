@@ -2891,17 +2891,14 @@ let studyHubAuthMode='login';
 function setStudyHubAuthMode(mode){studyHubAuthMode=mode;renderAuth();}
 function showAuthMessage(message){const el=hub.getElementById('shAuthMessage');if(el){el.hidden=false;el.textContent=message;}}
 function studyHubLoginEmail(id){return id.toLowerCase()+'@login.studyhub.invalid';}
-async function studyHubTryExistingLogin(username,password){
- /* Someone pressed Create Account with a username that already exists. If the password matches, simply log them in. */
- try{
-  const lookup=await supabaseClient.rpc('studyhub_resolve_login_email',{p_studyhub_id:username});
-  if(lookup.error||!lookup.data)return false;
-  const {data,error}=await supabaseClient.auth.signInWithPassword({email:lookup.data,password});
-  if(error||!data?.user)return false;
-  currentUser=data.user;
-  try{localStorage.setItem('studyhub_remember_account','yes');localStorage.setItem('studyhub_remembered_username',username);}catch(_){}
-  await enterStudyHub();window.studyHubLoadInvites?.();return true;
- }catch(_){return false;}
+async function verifyStudyHubAccount(user){
+ const {data,error}=await supabaseClient.rpc('studyhub_ensure_account');
+ if(error||!data){
+  await supabaseClient.auth.signOut({scope:'local'});
+  throw new Error(error?.message||'Unable to verify your account. Try signing in again.');
+ }
+ currentUser=user;
+ return data;
 }
 async function submitStudyHubAuth(event){
  event.preventDefault();
@@ -2910,15 +2907,16 @@ async function submitStudyHubAuth(event){
  const button=hub.getElementById('shAuthSubmit');
  if(studyHubAuthMode==='login'&&!/^[a-z0-9_]{3,24}$/.test(username)){showAuthMessage('Enter your username using 3 to 24 letters, numbers, or underscores.');return;}
  if(password.length<8){showAuthMessage('Use a password with at least 8 characters.');return;}
+ if(button?.disabled)return;
  if(button){button.disabled=true;button.textContent=studyHubAuthMode==='login'?'Signing in...':'Creating account...';}
  try{
    if(studyHubAuthMode==='register'){
      if(!/^[a-z0-9_]{3,24}$/.test(username))throw new Error('Username must be 3 to 24 characters and use only letters, numbers, or underscores.');
      const {data,error}=await supabaseClient.functions.invoke('studyhub-account',{body:{action:'register',password,username,display_name:username}});
-     if(error){let detail='';try{const response=error.context;if(response&&typeof response.clone==='function'){const payload=await response.clone().json();detail=payload?.error||payload?.message||'';}}catch(_){}if(/already taken/i.test(detail)){const existing=await studyHubTryExistingLogin(username,password);if(existing)return;throw new Error('That username already exists and this password does not match it. If it is your account, tap Log In and check your password. Otherwise choose a different username.');}throw new Error(detail||error.message||'Account registration failed.');}
+     if(error){let detail='';try{const response=error.context;if(response&&typeof response.clone==='function'){const payload=await response.clone().json();detail=payload?.error||payload?.message||'';}}catch(_){}if(/already taken|already exists|unique StudyHub ID/i.test(detail))throw new Error('Username unavailable. Sign in if you already registered, or choose another username.');throw new Error(detail||error.message||'Account registration failed.');}
      if(!data?.ok)throw new Error(data?.error||'Account registration did not finish.');
-     const login=await supabaseClient.auth.signInWithPassword({email:data.login_email,password});if(login.error)throw login.error;
-     currentUser=login.data.user;profile.username=username;saveProfile();
+     const login=await supabaseClient.auth.signInWithPassword({email:data.login_email,password});if(login.error)throw new Error('Account created. Sign in with your new username and password.');
+     await verifyStudyHubAccount(login.data.user);
      try{localStorage.setItem('studyhub_remember_account','yes');localStorage.setItem('studyhub_remembered_username',username);}catch(_){}
      await enterStudyHub();window.studyHubLoadInvites?.();
      alert('Account created. Your public Player ID is '+data.player_id+'. Use your username and password to log in.');
@@ -2929,7 +2927,7 @@ async function submitStudyHubAuth(event){
      if(!resolvedEmail)throw new Error('Username not found. Check your username or create an account.');
      const {data,error}=await supabaseClient.auth.signInWithPassword({email:resolvedEmail,password});
      if(error){if(error.status===400||error.code==='invalid_credentials')throw new Error('The username or password was not accepted.');throw error;}
-     currentUser=data.user;
+     await verifyStudyHubAccount(data.user);
      try{if(hub.getElementById('shRememberAccount')?.checked){localStorage.setItem('studyhub_remember_account','yes');localStorage.setItem('studyhub_remembered_username',username);}else{localStorage.removeItem('studyhub_remember_account');localStorage.removeItem('studyhub_remembered_username');}}catch(_){}
      await enterStudyHub();window.studyHubLoadInvites?.();
    }
@@ -3386,10 +3384,9 @@ function openSubject(index){hubGo('subject/'+index)}
 function renderSubject(){hubGo((currentTab==='quiz'?'quiz/':'subject/')+currentSubject)}
 function changeTab(tab){hubGo((tab==='quiz'?'quiz/':'subject/')+currentSubject)}
 function renderAuth(message=''){hubAuth(message)}
-function enterStudyHub(){
+async function enterStudyHub(){
  if(!currentUser)return;
- profile.username=currentUser.user_metadata?.display_name||currentUser.user_metadata?.username||profile.username;
- saveProfile();
+ await restorePersonal();
  startStudyHubPresence();
  hubSignedIn();
 }
@@ -8344,10 +8341,19 @@ function openFriendChat(id,btn){
   };
  };
 }
+// Route through the workspace before displaying the room, so subsequent
+// navigation cleans up the game timers and subscriptions instead of Friends.
+function chatDestination(target){
+ if(location.hash!=='#'+target){
+  history.pushState(null,'','#'+target);
+  renderHub();
+ }else closeModal();
+}
 async function openChatParty(id,game,form){
  const {data,error}=await supabaseClient.rpc('sh_chat_party',{p_id:id,p_game:game});
  if(error)throw error;
- if(form.isConnected&&ui('dialog').open){closeModal();await openStudyHubPrivateRoom(data)}
+ if(form.isConnected&&ui('dialog').open){chatDestination('party');
+  try{await openStudyHubPrivateRoom(data)}catch(e){hubNotify(e.message||'Reopen the party from chat.')}}
 }
 const chatGames={draw_guess:'Draw & Guess',code_breaker:'Code Breaker',ttt:'Tic-Tac-Toe',minus1:'Minus One',simon:'Simon Says'};
 function chatGameOptions(select){
@@ -8360,10 +8366,11 @@ async function chatCall(action,id,params={}){
 }
 async function enterChatLobby(row){
  const host=row.mine,me=currentUser.id;
+ chatDestination('games');
  modal('Friend match','<section id="friend-lobby" class="stack"><p class="summary"></p><div class="settings stack"><label>Game<select></select></label><label>Rounds<input type="number" min="1" max="20"></label><label>Seconds per turn<input type="number" min="10" max="180"></label><button class="btn" data-op="save">Save settings</button></div><p class="seats"></p><button class="btn primary" data-op="ready">Ready</button><button class="btn primary" data-op="start">Start match</button><button class="btn" data-op="close">Cancel invitation</button><small role="status"></small></section>');
  const panel=ui('#friend-lobby'),q=s=>panel.querySelector(s),game=q('select'),[rounds,seconds]=panel.querySelectorAll('input'),status=q('small'),ready=q('[data-op=ready]'),start=q('[data-op=start]');
  const live=()=>panel.isConnected&&panel.closest('dialog')?.open&&currentUser?.id===me;
- let busy=false,dirty=false;
+ let busy=false,dirty=false,queued=null;
  chatGameOptions(game);game.value=row.game;rounds.value=row.rounds;seconds.value=row.seconds;
  q('.settings').hidden=!host;q('[data-op=close]').textContent=host?'Cancel invitation':'Decline & leave';
  function paint(){
@@ -8376,8 +8383,8 @@ async function enterChatLobby(row){
  q('.settings').oninput=()=>{dirty=true;status.textContent='Save changes before confirming. Both players must ready again.';paint()};
  async function act(action){
   if(!live()){clearInterval(timer);return}
-  if(busy)return;
-  busy=true;
+  if(busy){if(busy==='read'&&action!=='read'&&queued===null)queued={action,revision:row.revision};return}
+  busy=action;
   try{
    if(action==='ready'&&(host?row.host_ready:row.guest_ready))action='unready';
    if(action==='save'&&(!rounds.reportValidity()||!seconds.reportValidity()))return;
@@ -8388,13 +8395,17 @@ async function enterChatLobby(row){
    if(!dirty)status.textContent='Invitation expires at '+new Date(row.expires).toLocaleTimeString();
    if(row.code){
     clearInterval(timer);closeModal();shArcadeRoomData=null;
-    await openArcadeRoomLobby(row.code);return;
+    try{await openArcadeRoomLobby(row.code)}catch(error){hubNotify(error.message||'Reopen your match from chat.')}
+    return;
    }
    paint();
   }catch(e){
    status.textContent=e.message;
    if(/expired|closed|ended|unavailable/i.test(e.message)){clearInterval(timer);panel.querySelectorAll('button').forEach(b=>b.disabled=true)}
-  }finally{busy=false}
+  }finally{
+   busy=false;
+   if(queued&&live()){const next=queued;queued=null;if(next.revision===row.revision)act(next.action)}
+  }
  }
  panel.querySelectorAll('button').forEach(b=>b.onclick=()=>act(b.dataset.op));
  const timer=setInterval(()=>{if(!live())clearInterval(timer);else if(!document.hidden)act('read')},2500);
@@ -8468,7 +8479,7 @@ function sideNav(){
  const nav=(id)=>link(id,icon(routes[id][1],20)+`<span>${routes[id][0]}</span>`,'nav-item '+(active===id?'active':''));
  const current=profile.xp%100;
  ui('#side').innerHTML=`<div class="brand-row">${link('home',art(8,46)+'<span>StudyHub</span>','brand')}${ib('drawer','x','Close menu','mobile')}</div>
- <nav aria-label="Main"><div class="nav-caption">Workspace</div>${['home','subjects','planner','notes','files'].map(nav).join('')}
+ <nav aria-label="Main"><div class="nav-caption">Workspace</div>${['home','profile','subjects','planner','notes','files'].map(nav).join('')}
  <div class="nav-caption split">Play & connect</div>${['games','local','party','friends'].map(nav).join('')}</nav>
  <div class="side-bottom">
  ${link('progress',`<span class="row"><strong>${icon('trophy',18)} Level ${getLevel()}</strong>${icon('chevron-right',15)}</span><span class="track"><i style="width:${current}%"></i></span><small>${current} / 100 XP</small>`,'level')}
@@ -8619,7 +8630,7 @@ handlers.wear=index=>{
  const i=Number(index);
  if(index==='auto')localStorage.removeItem(frameKey());
  else if(RANKS[i]&&profile.rp>=RANKS[i].points)hubStore(frameKey(),i);
- refreshRankFrame();closeModal();hubNotify('Profile frame updated');
+ savePersonal();refreshRankFrame();closeModal();hubNotify('Profile frame updated');
 };
 function refreshRankFrame(){
  refreshDuelPanel();
@@ -9020,11 +9031,11 @@ function fileStudio(){
  return heading('File studio')+`<section class="panel reading"><form data-form="file" class="stack">
  <label class="drop">${icon('cloud-upload',40)}<h2>Choose files or drop them here</h2><p>PDF, DOCX or TXT · Up to 15 MB each</p>
  <input name="studyFiles" type="file" accept=".txt,.pdf,.docx" multiple aria-label="Choose files"><strong id="filename"></strong></label>
- <label>Or paste study material<textarea name="material" rows="5" placeholder="Use at least three complete sentences."></textarea></label>
+ <label>Or paste study material<textarea name="material" rows="5" placeholder="Paste facts or term – definition pairs."></textarea></label>
  <div class="pair"><label>Quiz format<select name="type"><option value="multiple">Multiple choice</option><option value="truefalse">True or false</option><option value="identification">Identification</option></select></label>
  <label>Questions<input type="number" name="count" min="1" max="100" required value="10"></label></div>
  <label id="difficulty">Difficulty<select name="difficulty"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select></label>
- <p class="error" hidden role="alert"></p>${submit(icon('wand-sparkles')+'Generate quiz')}<p>Study material is processed in your browser. Check the source sentences during answer review.</p>
+ <p class="error" hidden role="alert"></p>${submit(icon('wand-sparkles')+'Generate quiz')}<p>Questions are extracted locally from your notes. Check the source sentences during answer review.</p>
  </form></section>`;
 }
 forms.file=async(data,form)=>{
@@ -9039,9 +9050,8 @@ forms.file=async(data,form)=>{
    parts.push(await extractStudyFile(file));
   }
   if(!form.isConnected)return;
-  const text=parts.join('\n'),sentences=studySentences(text),count=Number(data.count);
-  if(sentences.length<3)throw Error('Add at least three complete, readable sentences.');
-  const questions=data.type==='multiple'?makeStudyMCQ(sentences,text,count,data.difficulty):data.type==='identification'?makeIdentification(sentences,count):makeTrueFalse(sentences,count,text);
+  const text=parts.join('\n'),count=Number(data.count);
+  const questions=fileExam(text,data.type,count,data.difficulty);
   if(!questions.length)throw Error('No suitable questions found. Try another format or add more definitions.');
   if(data.type==='truefalse')questions.forEach(q=>{q.options=['True','False'];q.answer=q.answer?0:1});
   if(questions.length<count)hubNotify('Found '+countLabel(questions.length)+' in this material.');
@@ -9062,6 +9072,84 @@ function progressView(){
  <h2 class="subhead">Milestones</h2><div class="note-list">${badges.map(([name,desc,earned])=>`<div class="note-card ${earned?'earned':''}">${icon(earned?'medal':'lock-keyhole',22)}<span><strong>${name}</strong><small>${desc}</small></span>${earned?icon('check'):''}</div>`).join('')}</div>`;
 }
 
+// Local extractive quiz generator. Keep evidence verbatim for answer review.
+function fileExam(text,type,count,difficulty){
+ const clean=s=>s.replace(/\s+/g,' ').trim();
+ const key=s=>clean(s).toLowerCase();
+ const lines=text.replace(/\r\n?/g,'\n').replace(/[•▪●]/g,'\n').split(/\n+/);
+ const normalized=lines.map(l=>l.trim().replace(/^\d+[.)]\s+/,'')).map(l=>
+  /^.{1,60}(?:\s+[-–—]\s+|:\s+).{6,}$/.test(l)&&!/[.!?]$/.test(l)?l+'.':l).join(' ');
+ const rows=[],seen=new Set(),freq=new Map();
+ const tokens=s=>s.match(/\b[A-Za-z][A-Za-z-]{3,}\b/g)||[];
+ for(const part of normalized.split(/(?<=[.!?])\s+/)){
+  const source=clean(part);
+  if(source.length<12||source.length>320||/[?]$/.test(source)||/^(?:which|what|when|where|how|why|page \d|https?:|figure \d|chapter \d)\b/i.test(source)||seen.has(key(source)))continue;
+  seen.add(key(source));
+  for(const w of tokens(source))freq.set(key(w),(freq.get(key(w))||0)+1);
+  const sentence=source.replace(/[.!]+$/,'');
+  const match=sentence.match(/^(.{1,55}?)(?:\s+(is|are|was|were|means|refers to|describes|produces|stores|controls|converts|carries|contains|protects|helps|provides|allows|uses|transports|absorbs|causes|forms|prevents|requires)\s+|:\s+|\s+[-–—]\s+)(.{5,})$/i);
+  let fact=null;
+  if(match){
+   const term=match[1].replace(/^(?:a|an|the)\s+/i,'').trim(),verb=(match[2]||'is').toLowerCase(),tail=match[3];
+   if(term.split(' ').length<=6&&!/[,:;=]/.test(term)&&! /^(it|they|this|that|these|those|there|he|she|we|you|its)\b/i.test(term)&&!key(tail).includes(key(term))){
+    const prompt='What '+verb+' '+tail+'?';
+    fact={term,prompt,verb};
+   }
+  }
+  rows.push({source,sentence,fact});
+  if(rows.length>=5000)break;
+ }
+ const result=[],used=new Set(),answers=new Map();
+ for(const {fact} of rows)if(fact){
+  const k=key(fact.prompt);
+  if(!answers.has(k))answers.set(k,new Set());
+  answers.get(k).add(key(fact.term));
+ }
+ const terms=[...new Map(rows.filter(x=>x.fact).map(x=>[key(x.fact.term),x.fact.term])).values()];
+ const words=[...freq.keys()].filter(w=>!studyStopWords.has(w)&&! /^(does|have|into|only|used|also|called|more|each|very|with|from|will|were|than|their|when|where|such|many|some|must|about|there)$/.test(w));
+ const vocab=new Set(words);
+ const ordered=shuffle(rows.slice());
+ if(type==='truefalse'){
+  const canNegate=s=>/\b(is|are|was|were)\b/i.test(s)&&!/\b(no|not|never|only|neither|nor|always|sometimes|may|if|unless|every|all|can|often|usually|some|either|most)\b/i.test(s);
+  const target=Math.min(count,ordered.length);
+  const negatives=new Set(ordered.filter(x=>canNegate(x.sentence)).slice(0,Math.floor(target/2)));
+  for(const row of [...negatives,...ordered.filter(x=>!negatives.has(x))].slice(0,target)){
+   const answer=!negatives.has(row);
+   const q=answer?row.source:row.sentence.replace(/\b(is|are|was|were)\b/i,'$1 not')+'.';
+   if(used.has(key(q))||(!answer&&seen.has(key(q))))continue;
+   used.add(key(q));result.push({q,answer,type,explanation:row.source});
+  }
+  return shuffle(result);
+ }
+ const add=(q,term,pool,source)=>{
+  if(used.has(key(q)))return;
+  const item={q,type,answer:term,explanation:source};
+  if(type==='multiple'){
+   const distractors=pool.filter(w=>key(w)!==key(term)&&!key(q).includes(key(w)));
+   if(distractors.length<3)return;
+   const picked=difficulty==='easy'?shuffle(distractors):distractors.sort((a,b)=>Math.abs(a.length-term.length)-Math.abs(b.length-term.length));
+   item.options=shuffle([term,...shuffle(picked.slice(0,difficulty==='hard'?4:10)).slice(0,3)]);
+   item.answer=item.options.indexOf(term);
+  }
+  used.add(key(q));result.push(item);
+ };
+ for(const {fact,source} of ordered){
+  if(result.length>=count)break;
+  if(fact&&answers.get(key(fact.prompt)).size===1)add(fact.prompt,fact.term,terms,source);
+ }
+ const covered=new Set(result.map(x=>x.explanation));
+ for(const {source,fact} of ordered){
+  if(result.length>=count)break;
+  if(covered.has(source)||fact&&answers.get(key(fact.prompt)).size>1)continue;
+  const candidates=tokens(source).filter(w=>vocab.has(key(w)));
+  const score=w=>Math.log2(freq.get(key(w))+1)+w.length/6;
+  const term=candidates.sort((a,b)=>score(b)-score(a))[0];
+  if(!term)continue;
+  const q=source.replace(new RegExp('\\b'+term+'\\b','gi'),'_____');
+  add(q,term,words,source);
+ }
+ return result;
+}
 
 </script>
 <script>// Keep the existing drawing, selection and image operations in the same document.
@@ -9146,6 +9234,71 @@ forms.customize=async({username,picture,remove})=>{
  profile=next;renderHub();hubNotify('Profile saved');
 };
 
+
+</script>
+<script>// Personal study totals are private and never feed the competitive ledger.
+const blankProfile=JSON.parse(JSON.stringify(profile));
+let personal=null;
+const localWrite=hubStore;
+function personalData(p){
+ const out={};
+ for(const k of ['xp','rp','quizzes','correct','wrong'])if(Number.isSafeInteger(p[k])&&p[k]>=0)out[k]=p[k];
+ if(typeof p.username==='string'&&p.username.length<=64&&!/[<>"'&]/.test(p.username))out.username=p.username;
+ if(typeof p.darkMode==='boolean')out.darkMode=p.darkMode;
+ if(typeof p.avatar==='string'&&(!p.avatar||/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(p.avatar)))out.avatar=p.avatar;
+ return out;
+}
+async function restorePersonal(){
+ const user=currentUser;
+ if(!user||user.is_anonymous)return;
+ const id=user.id,key='profile:'+id;
+ const state=personal={id,key,rev:null,writing:false,dirty:false};
+ const name=user.user_metadata?.username||user.user_metadata?.display_name||user.email?.split('@')[0]||'Student';
+ const cached=hubRead(key,null);
+ profile={...structuredClone(blankProfile),username:name,...cached};
+ try{
+  const {data,error}=await supabaseClient.from('studyhub_personal_save').select('payload,revision').eq('owner',id).abortSignal(AbortSignal.timeout(8000)).maybeSingle();
+  if(state!==personal||id!==currentUser?.id)return;
+  if(error)throw error;
+  state.rev=data?.revision||0;
+  if(data){
+   Object.assign(profile,personalData(data.payload));
+   localWrite(frameKey(),Number.isInteger(data.payload.frame)?data.payload.frame:null);
+  }else{
+   const old=hubRead('studyHubProfile',null);
+   if(!cached&&old&&!localStorage.getItem('profile-imported')&&confirm('Import the previous study profile on this browser into '+name+'? Choose Cancel on a shared device if it belongs to someone else.')){
+    Object.assign(profile,old);localStorage.setItem('profile-imported',id);
+   }
+   savePersonal();
+  }
+ }catch{hubNotify('Cloud profile unavailable. Using this account’s device copy.')}
+ if(state!==personal||currentUser?.id!==id)return;
+ document.body.classList.toggle('dark',!!profile.darkMode);
+ localWrite(key,profile);
+}
+async function savePersonal(){
+ const s=personal;
+ if(!s||s.id!==currentUser?.id||s.rev===null)return;
+ s.dirty=true;
+ if(s.writing)return;
+ s.writing=true;
+ try{
+  while(s.dirty&&s===personal&&currentUser?.id===s.id){
+   s.dirty=false;
+   const {data,error}=await supabaseClient.rpc('sh_save_personal',{p_owner:s.id,p_revision:s.rev,p_payload:{...personalData(profile),frame:hubRead(frameKey(),null)}});
+   if(error)throw error;
+   s.rev=data;
+  }
+ }catch(e){localWrite(s.key+':unsynced',profile);if(s===personal)hubNotify('Saved locally only. '+(e.message||'Check your connection.'))}
+ finally{s.writing=false}
+}
+hubStore=function(key,value){
+ if(key!=='studyHubProfile')return localWrite(key,value);
+ if(!personal||currentUser?.id!==personal.id)return false;
+ const ok=localWrite(personal.key,value);
+ if(ok)queueMicrotask(savePersonal);
+ return ok;
+};
 
 </script>
 <script>let authNext='',authMessage='';
@@ -9663,13 +9816,13 @@ matchMedia('(min-width:1081px)').addEventListener('change',()=>drawer(false));
 hub.addEventListener('click',e=>{
  if(!ui('#shade').hidden&&e.target.closest('#side button:not(.mobile)'))drawer(false);
 },true);
-loadProfile();loadData();introTasks();
+loadData();introTasks();
 document.body.classList.toggle('dark',!!profile.darkMode);
 async function startWorkspace(){
  const intro=document.getElementById("intro");
  const animation=new Promise(resolve=>setTimeout(resolve,matchMedia("(prefers-reduced-motion: reduce)").matches?0:1750));
  try{const {data,error}=await Promise.race([supabaseClient.auth.getSession(),new Promise((_,reject)=>setTimeout(reject,12000))]);if(error)throw error;currentUser=data.session?.user||null}catch{authMessage=!SUPABASE_URL?"Add your new Supabase project URL to project.js.":"Could not restore your session. Please sign in."}
- await animation;ready=true;
+ await animation;if(loggedIn())await restorePersonal();ready=true;
  if(loggedIn()){
   startStudyHubPresence();
   if(location.hash)history.replaceState(null,'','#home');
