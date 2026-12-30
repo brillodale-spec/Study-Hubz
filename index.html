@@ -9265,10 +9265,6 @@ async function restorePersonal(){
    Object.assign(profile,personalData(data.payload));
    localWrite(frameKey(),Number.isInteger(data.payload.frame)?data.payload.frame:null);
   }else{
-   const old=hubRead('studyHubProfile',null);
-   if(!cached&&old&&!localStorage.getItem('profile-imported')&&confirm('Import the previous study profile on this browser into '+name+'? Choose Cancel on a shared device if it belongs to someone else.')){
-    Object.assign(profile,old);localStorage.setItem('profile-imported',id);
-   }
    savePersonal();
   }
  }catch{hubNotify('Cloud profile unavailable. Using this account’s device copy.')}
@@ -9335,10 +9331,6 @@ handlers.logout=()=>ask('Sign out?','Your local notes, subjects and planner will
  if(error)return hubNotify(error.message);
  stopStudyHubPresence();currentUser=null;authNext='';hubGo('home');hubNotify('Signed out');
 });
-handlers.export=()=>{
- const snapshot={subjects,notes:notesLoad(),tasks:getPlannerTasks(),profile,activity:dayLog};
- downloadTextFile('StudyHub-'+dayKey()+'.json',JSON.stringify(snapshot,null,2),'application/json');
-};
 function settingsView(){
  const row=(title,hint,btn)=>`<div class="row setting"><div><h3>${title}</h3><p>${hint}</p></div>${btn}</div>`;
  return heading('Settings')+`<div class="panel list">
@@ -9346,7 +9338,6 @@ function settingsView(){
  ${row('Profile',esc(profile.username),link('profile','View profile','btn'))}
  ${row('Account',loggedIn()?'Online account connected':'Studying locally on this device',loggedIn()?action('logout','Sign out','btn danger'):link('login','Sign in','btn primary'))}
  ${row('Focus timer',focus.minutes+' minutes per session',action('timerOptions','Change duration'))}
- ${row('Export study data','Download subjects, notes, tasks, profile and daily activity as JSON. This data is stored in this browser.',action('export',icon('download')+'Export'))}
  </div>`;
 }
 function flushNote(){
