@@ -3125,6 +3125,10 @@ async function handleStudyHubPrivateRoomKicked(notification){
   if(app)app.innerHTML=`<section class="container sh-private-page"><div class="page"><div class="form-box sh-private-kicked-notice" role="alert" aria-live="assertive"><div style="font-size:42px">🚫</div><h1>You were removed from the room</h1><p>The host removed you from <b>${shPrivateEscape(roomName)}</b>. You are no longer a member of this private room.</p><p class="muted">You can return to Party Hub or join another room with a new code.</p><button class="gc-create-button" onclick="showStudyHubPrivateRooms()">Back to Party Hub</button></div></div></section>`;
 }
 
+function activeDrawRoom(id){
+ return id===shPrivateRoomId&&shPartyCurrentGameData?.game_key==='draw_guess'&&
+  shPartyCurrentGameData.status==='playing'&&!!document.getElementById('shPartyTimer');
+}
 async function loadStudyHubPrivateRoom(roomId){
   if(shPrivateRoomBusy)return;shPrivateRoomBusy=true;
   try{
@@ -3133,12 +3137,13 @@ async function loadStudyHubPrivateRoom(roomId){
       supabaseClient.from('room_players').select('*').eq('room_id',roomId).order('joined_at',{ascending:true}),
       supabaseClient.from('room_messages').select('*').eq('room_id',roomId).order('created_at',{ascending:false}).limit(50)
     ]);
+    if(roomId!==shPrivateRoomId||activeDrawRoom(roomId))return;
     if(roomRes.error)throw roomRes.error;if(playersRes.error)throw playersRes.error;if(messagesRes.error)throw messagesRes.error;
     if(!roomRes.data){await shPrivateStopRealtime();shPrivateRoomId=null;showStudyHubPrivateRooms();alert('This room is no longer available.');return;}
     const chatDraft=document.getElementById('shPrivateChatInput')?.value||'';
     renderStudyHubPrivateRoom(roomRes.data,playersRes.data||[],(messagesRes.data||[]).reverse());
     const newChatInput=document.getElementById('shPrivateChatInput');if(newChatInput&&chatDraft)newChatInput.value=chatDraft;
-  }catch(e){console.error('Private room refresh failed:',e);const app=document.getElementById('app');if(app&&shPrivateRoomId===roomId)app.innerHTML=`<section class="container"><div class="page"><span class="back" onclick="showStudyHubPrivateRooms()">← Back to Party Hub</span><h2>Could not load this room</h2><p>${shPrivateEscape(e.message||'Please try again.')}</p><button onclick="loadStudyHubPrivateRoom('${roomId}')">Retry</button></div></section>`;}
+  }catch(e){console.error('Private room refresh failed:',e);const app=document.getElementById('app');if(app&&shPrivateRoomId===roomId&&!activeDrawRoom(roomId))app.innerHTML=`<section class="container"><div class="page"><span class="back" onclick="showStudyHubPrivateRooms()">← Back to Party Hub</span><h2>Could not load this room</h2><p>${shPrivateEscape(e.message||'Please try again.')}</p><button onclick="loadStudyHubPrivateRoom('${roomId}')">Retry</button></div></section>`;}
   finally{shPrivateRoomBusy=false;}
 }
 function renderStudyHubPrivateRoom(room,players,messages){
@@ -5404,7 +5409,7 @@ async function deleteStudyHubPrivateRejoin(roomId){
 }
 
 const shPrivateBaseLoadRoom=loadStudyHubPrivateRoom;
-loadStudyHubPrivateRoom=async function(roomId){await shPrivateBaseLoadRoom(roomId);try{const {data,error}=await supabaseClient.from('private_rooms').select('*').eq('id',roomId).maybeSingle();if(!error&&data)await shPrivateHandleActiveGame(data);}catch(e){console.warn('Private game resume:',e.message)}};
+loadStudyHubPrivateRoom=async function(roomId){await shPrivateBaseLoadRoom(roomId);if(roomId!==shPrivateRoomId||activeDrawRoom(roomId))return;try{const {data,error}=await supabaseClient.from('private_rooms').select('*').eq('id',roomId).maybeSingle();if(!error&&data&&roomId===shPrivateRoomId&&!activeDrawRoom(roomId))await shPrivateHandleActiveGame(data);}catch(e){console.warn('Private game resume:',e.message)}};
 
 const shPrivateBaseShowRooms=showStudyHubPrivateRooms;
 showStudyHubPrivateRooms=function(){
@@ -5432,6 +5437,7 @@ async function resetStudyHubPrivateRoomGame(){if(!confirm('Return all players to
 ;/* studyhub-party-multiplayer-games */
 
 // Party Hub multiplayer games v1: Draw & Guess, Word Chain Clash, Code Breaker.
+let shPartyLastRoundKey='',shPartyLastArtistId=null;
 let shPartyPollHandle=null, shPartyClockHandle=null, shPartyCurrentGameData=null, shPartyGameSignature='', shPartyCanvasStrokes=[], shPartyActiveStroke=null, shPartyCodeDraft=[], shPartyCodeSelectedSlot=null, shPartyBingoAutoCallHandle=null, shPartyBingoAutoCallBusy=false, shPartyBingoAutoIsHost=null;
 const SH_PARTY_COLORS=['#ef4444','#3b82f6','#22c55e','#eab308','#a855f7','#f97316'];
 const SH_PARTY_COLOR_NAMES=['Red','Blue','Green','Yellow','Purple','Orange'];
@@ -5446,7 +5452,20 @@ async function shPartyFetch(){if(!shPrivateRoomId)return null;const {data,error}
 async function shPartyAdvance(){if(!shPrivateRoomId)return;const {error}=await supabaseClient.rpc('studyhub_party_game_advance',{p_room_id:shPrivateRoomId});if(error)console.warn('Party Hub game clock:',error.message);}
 function shPartyStartPolling(){if(shPartyPollHandle)clearInterval(shPartyPollHandle);shPartyPollHandle=setInterval(async()=>{try{await shPartyAdvance();const data=await shPartyFetch();if(!data)return;const sig=JSON.stringify(data.state)+data.status+data.updated_at;if(sig!==shPartyGameSignature){shPartyGameSignature=sig;if(!(data.game_key==='draw_guess'&&data.state?.phase==='drawing'&&data.state?.artist_id===currentUser?.id))shPartyRenderGame(data);else shPartyUpdateClock(data);}else shPartyUpdateClock(data);}catch(e){console.warn('Party Hub game sync:',e.message);}},1000);if(shPartyClockHandle)clearInterval(shPartyClockHandle);shPartyClockHandle=setInterval(()=>shPartyUpdateClock(shPartyCurrentGameData),200);}
 function shPartyUpdateClock(data){const el=document.getElementById('shPartyTimer');if(!el||!data)return;const deadline=data.deadline_at?new Date(data.deadline_at).getTime():Number(data.state?.countdown_until||0);if(!deadline){el.textContent=data.state?.phase==='prompt'?'Waiting for artist':data.state?.phase==='finished'?'Complete':'Ready';return;}const left=Math.max(0,Math.ceil((deadline-Date.now())/1000));el.textContent=data.state?.phase==='countdown'?`Next round in ${left}...`:`${left}s remaining`;}
-function shPartyRenderGame(data){shPartyCurrentGameData=data;const stateKey=data.game_key+':'+(data.state?.round_no||'');if(shPartyLastRoundKey&&stateKey!==shPartyLastRoundKey){shPartyCodeDraft=[];shPartyCodeSelectedSlot=null;}shPartyLastRoundKey=stateKey;if(data.game_key==='draw_guess'&&(shPartyLastArtistId!==data.state?.artist_id||shPartyCanvasStrokes.roundKey!==stateKey)){shPartyCanvasStrokes=[];shPartyLastArtistId=data.state?.artist_id||null;}if(data.game_key==='draw_guess'&&data.state?.phase==='drawing'&&data.state?.artist_id===currentUser?.id&&shPartyCanvasStrokes.roundKey!==stateKey){shPartyCanvasStrokes=structuredClone(data.state.drawing||[]);shPartyCanvasStrokes.roundKey=stateKey;}const app=document.getElementById('app');if(!app)return;const s=data.state||{},players=shPartyPlayers(s),me=currentUser?.id,game=data.game_key,phase=s.phase;const isArtist=s.artist_id===me;const tieSpectator=!!s.tie_breaker&&Array.isArray(s.tie_players)&&!s.tie_players.includes(me);const currentName=shPartyName(s,s.current_player_id);const winner=s.last_winner?shPartyName(s,s.last_winner):'';let body='';
+// Match the visible turn, excluding stroke echoes, server timestamps and heartbeats.
+const drawViews=new WeakMap();
+function drawViewKey(room,s,viewer){
+ return JSON.stringify([room,viewer,s.phase,s.round_no,s.turn_no,s.artist_id,s.private_prompt,
+  s.guess_count,s.guesses,s.tie_players,s.players?.map(p=>[p.user_id,p.score,p.pending,p.departed])]);
+}
+function unchangedDraw(id,key,s){
+ const root=document.getElementById(id);
+ return root&&['drawing','prompt','guessing'].includes(s.phase)&&drawViews.get(root)===key;
+}
+function shPartyRenderGame(data){shPartyCurrentGameData=data;
+ const viewKey=data.game_key==='draw_guess'&&drawViewKey(shPrivateRoomId,data.state,currentUser?.id);
+ if(viewKey&&unchangedDraw('shPartyTimer',viewKey,data.state)){shPartyUpdateClock(data);return;}
+ const stateKey=shPrivateRoomId+':'+data.game_key+':'+(data.state?.round_no||'');if(shPartyLastRoundKey&&stateKey!==shPartyLastRoundKey){shPartyCodeDraft=[];shPartyCodeSelectedSlot=null;}shPartyLastRoundKey=stateKey;if(data.game_key==='draw_guess'&&(shPartyLastArtistId!==data.state?.artist_id||shPartyCanvasStrokes.roundKey!==stateKey)){shPartyCanvasStrokes=[];shPartyLastArtistId=data.state?.artist_id||null;}if(data.game_key==='draw_guess'&&data.state?.phase==='drawing'&&data.state?.artist_id===currentUser?.id&&shPartyCanvasStrokes.roundKey!==stateKey){shPartyCanvasStrokes=structuredClone(data.state.drawing||[]);shPartyCanvasStrokes.roundKey=stateKey;}const app=document.getElementById('app');if(!app)return;const s=data.state||{},players=shPartyPlayers(s),me=currentUser?.id,game=data.game_key,phase=s.phase;const isArtist=s.artist_id===me;const tieSpectator=!!s.tie_breaker&&Array.isArray(s.tie_players)&&!s.tie_players.includes(me);const currentName=shPartyName(s,s.current_player_id);const winner=s.last_winner?shPartyName(s,s.last_winner):'';let body='';
  if(phase==='finished'){
   const winners=Array.isArray(s.winner_ids)?s.winner_ids:[];body=`<div class="sh-party-finish"><div class="sh-party-big-icon">🏆</div><h2>Match finished!</h2><p>${winners.length>1?'Tie-breaker ended with a tie.':'Winner: '+shPartyEsc(winners.map(id=>shPartyName(s,id)).join(', ')||'No winner')}</p>${game==='code_breaker'&&Array.isArray(s.revealed_code)?`<p><b>Correct color order</b></p><div class="sh-party-revealed-code">${s.revealed_code.map(c=>`<span style="background:${SH_PARTY_COLORS[Number(c)]||'#888'}" title="${SH_PARTY_COLOR_NAMES[Number(c)]||'Color'}"></span>`).join('')}</div>`:''}<div class="sh-party-scoreboard">${shPartyScoreboard(s)}</div>${window.shRematch?window.shRematch.html():''}<button class="secondary" onclick="resetStudyHubPrivateRoomGame()">Return to Party Hub Lobby</button></div>`;
  }else if(phase==='countdown'){
@@ -5467,6 +5486,7 @@ function shPartyRenderGame(data){shPartyCurrentGameData=data;const stateKey=data
   body=`<h2>🔐 Code Breaker</h2><p>Tap a box below to select it. Then tap a color above to fill or change that box. Your guess is checked when all five boxes are filled.</p>${tieSpectator?'<p>You are not part of this tie-breaker. Watch the tied players.</p>':`<div class="sh-party-color-bank">${SH_PARTY_COLORS.map((c,i)=>`<div class="sh-party-code-bank-item"><button class="sh-party-color-choice" style="background:${c}" aria-label="${SH_PARTY_COLOR_NAMES[i]}" title="Choose ${SH_PARTY_COLOR_NAMES[i]}" onclick="shPartyAddCodeColor(${i})"></button><small>${SH_PARTY_COLOR_NAMES[i]}</small></div>`).join('')}</div><div class="sh-party-code-slots">${[0,1,2,3,4].map(i=>{const fb=feedbackForSlot(i);return `<button class="sh-party-code-slot ${fb} ${shPartyCodeSelectedSlot===i?'selected':''}" style="background:${shPartyCodeDraft[i]===undefined?'transparent':SH_PARTY_COLORS[shPartyCodeDraft[i]]}" onclick="shPartySelectCodeSlot(${i})" aria-label="${shPartyCodeDraft[i]===undefined?'Empty slot':'Slot '+(i+1)+', '+SH_PARTY_COLOR_NAMES[shPartyCodeDraft[i]]+', '+(fb||'no feedback')}" title="${fb?fb.toUpperCase()+' feedback. ':''}Tap to select this box">${shPartyCodeDraft[i]===undefined?'+':''}${fb?`<span class="sh-party-code-feedback ${fb}">${fb==='green'?'✓':fb==='yellow'?'↔':'×'}</span>`:''}</button>`;}).join('')}</div><p class="muted">Green: correct color and position. Yellow: correct color, wrong position. Red: color is not in the code. Tap any filled box to select it, then choose a different color above to replace it.</p>`}${s.last_winner?`<p><b>Round winner:</b> ${shPartyEsc(shPartyName(s,s.last_winner))}</p>`:''}${codeWon?`<p><b>Correct color order</b></p><div class="sh-party-revealed-code">${s.revealed_code.map(c=>`<span style="background:${SH_PARTY_COLORS[Number(c)]||'#888'}" title="${SH_PARTY_COLOR_NAMES[Number(c)]||'Color'}"></span>`).join('')}</div>`:''}`;
  }
  app.innerHTML=`<section class="container sh-private-page"><div class="page"><div class="sh-party-game-top"><button class="secondary" onclick="shPartyExitToLobby()">← Back to Party Hub Lobby</button><div><b>${shPartyEsc(shPrivateGameLabel(game))}</b><small>Round ${s.round_no||1} / ${s.round_total||1}</small></div><strong id="shPartyTimer">--</strong></div><div class="form-box sh-party-game-card">${body}</div><div class="form-box sh-party-score-card"><h3>🏅 Live Points</h3><div class="sh-party-scoreboard">${shPartyScoreboard(s)}</div></div></div></section>`;
+ if(viewKey)drawViews.set(document.getElementById('shPartyTimer'),viewKey);
  if(game==='draw_guess'&&phase==='drawing'&&isArtist)shPartyBindCanvas();
  if(game==='draw_guess'&&phase==='guessing'){shPartyPaintReadOnly(s.drawing||[]);drawingPreview('shParty')}
  shPartyUpdateClock(data);
@@ -5560,6 +5580,7 @@ refreshArcadeRoom=async function(){
  if(!shArcadeRoomCode||shArcadeRoomBusy)return;
  if(shArcadeRoomData?.game==='pant'&&document.activeElement?.matches('#pantAnswerForm input'))return;
  shArcadeRoomBusy=true;
+ const requestedRoom=shArcadeRoomCode;
  const shClockRequestStarted=Date.now();
  try{
   let data=null;
@@ -5584,17 +5605,9 @@ refreshArcadeRoom=async function(){
    }
   }
   if(!data)throw new Error('Could not load the match state.');
+  if(requestedRoom!==shArcadeRoomCode)return;
   shOnline1v1SyncServerClock(data,shClockRequestStarted,Date.now());
   shArcadeRoomData=data;
-  const typingField=document.activeElement;
-  const typingPrompt=typingField?.id==='shOnline1v1Prompt'&&data?.game==='draw_guess'&&data?.state?.phase==='prompt';
-  const typingGuess=typingField?.id==='shOnline1v1Guess'&&data?.game==='draw_guess'&&data?.state?.phase==='guessing';
-  if(data?.status==='playing'&&(typingPrompt||typingGuess)){shOnline1v1UpdateTimer(data);return;}
-  if(data?.status==='playing'&&data.game==='draw_guess'&&data.state?.phase==='drawing'&&data.state?.artist_id===currentUser?.id){
-   if(!document.getElementById('shOnline1v1Canvas'))renderArcadeRoomState(data);
-   else shOnline1v1UpdateTimer(data);
-   return;
-  }
   renderArcadeRoomState(data);
  }catch(e){
   stopArcadeRoomPolling();
@@ -5603,7 +5616,9 @@ refreshArcadeRoom=async function(){
  }finally{shArcadeRoomBusy=false;}
 };
 const shOnline1v1OriginalRenderArcadeGame=renderArcadeOnlineGame;
-renderArcadeOnlineGame=function(r){if(!['draw_guess','code_breaker'].includes(r.game))return shOnline1v1OriginalRenderArcadeGame(r);shArcadeRoomData=r;const s=r.state||{},idx=Number(r.player_index)||0,other=1-idx,app=document.getElementById('app');if(!app)return;const renderKey=[r.game,r.code,s.round_no,s.turn_no,s.artist_id].join(':');if(renderKey!==shOnline1v1LastRenderKey){if(r.game==='code_breaker'){shOnline1v1CodeDraft=[];shOnline1v1SelectedSlot=null;shOnline1v1IgnoreSavedGuess=false;}if(r.game==='draw_guess')shOnline1v1Strokes=[];shOnline1v1LastRenderKey=renderKey;}if(r.game==='draw_guess'&&(s.phase==='guessing'||(s.phase==='drawing'&&shOnline1v1Strokes.roundKey!==renderKey))){shOnline1v1Strokes=structuredClone(s.drawing||[]);shOnline1v1Strokes.roundKey=renderKey;}const max=Number(s.round_total||r.settings?.rounds||5),round=Number(s.round_no||1),tie=!!s.tie_breaker;const scores=s.scores||[0,0];const top=`<div class="sh-online-duel-hero"><div><div class="gc-eyebrow">GAME CENTER · ONLINE 1V1</div><h1>${r.game==='draw_guess'?'🎨 Draw and Guess':'🔐 Code Breaker'}</h1><p class="muted">Room ${shArcadeEscape(r.code)} · ${tie?'Sudden-death tie-breaker':`Round ${round} of ${max}`}</p></div><div class="sh-online-duel-meta"><span class="sh-online-duel-pill">${s.phase==='countdown'?'Get ready':s.phase==='prompt'?'Choose a prompt':s.phase==='drawing'?'Drawing':s.phase==='guessing'?'Guessing':'Code challenge'}</span><span class="sh-online-duel-pill" id="shOnline1v1Timer">--</span></div></div><div class="sh-online-duel-score"><div><b>${shArcadeEscape(r.host_name||'Player 1')}</b><strong>${Number(scores[0]||0)}</strong><small>points</small></div><div><b>${shArcadeEscape(r.guest_name||'Player 2')}</b><strong>${Number(scores[1]||0)}</strong><small>points</small></div></div>`;let body='';
+renderArcadeOnlineGame=function(r){if(!['draw_guess','code_breaker'].includes(r.game))return shOnline1v1OriginalRenderArcadeGame(r);shArcadeRoomData=r;const s=r.state||{},idx=Number(r.player_index)||0,other=1-idx,app=document.getElementById('app');if(!app)return;const viewKey=r.game==='draw_guess'&&drawViewKey(r.code,s,r.my_id);
+ if(viewKey&&unchangedDraw('shOnline1v1Message',viewKey,s)){shOnline1v1UpdateTimer(r);return;}
+ const renderKey=[r.game,r.code,s.round_no,s.turn_no,s.artist_id].join(':');if(renderKey!==shOnline1v1LastRenderKey){if(r.game==='code_breaker'){shOnline1v1CodeDraft=[];shOnline1v1SelectedSlot=null;shOnline1v1IgnoreSavedGuess=false;}if(r.game==='draw_guess')shOnline1v1Strokes=[];shOnline1v1LastRenderKey=renderKey;}if(r.game==='draw_guess'&&(s.phase==='guessing'||(s.phase==='drawing'&&shOnline1v1Strokes.roundKey!==renderKey))){shOnline1v1Strokes=structuredClone(s.drawing||[]);shOnline1v1Strokes.roundKey=renderKey;}const max=Number(s.round_total||r.settings?.rounds||5),round=Number(s.round_no||1),tie=!!s.tie_breaker;const scores=s.scores||[0,0];const top=`<div class="sh-online-duel-hero"><div><div class="gc-eyebrow">GAME CENTER · ONLINE 1V1</div><h1>${r.game==='draw_guess'?'🎨 Draw and Guess':'🔐 Code Breaker'}</h1><p class="muted">Room ${shArcadeEscape(r.code)} · ${tie?'Sudden-death tie-breaker':`Round ${round} of ${max}`}</p></div><div class="sh-online-duel-meta"><span class="sh-online-duel-pill">${s.phase==='countdown'?'Get ready':s.phase==='prompt'?'Choose a prompt':s.phase==='drawing'?'Drawing':s.phase==='guessing'?'Guessing':'Code challenge'}</span><span class="sh-online-duel-pill" id="shOnline1v1Timer">--</span></div></div><div class="sh-online-duel-score"><div><b>${shArcadeEscape(r.host_name||'Player 1')}</b><strong>${Number(scores[0]||0)}</strong><small>points</small></div><div><b>${shArcadeEscape(r.guest_name||'Player 2')}</b><strong>${Number(scores[1]||0)}</strong><small>points</small></div></div>`;let body='';
  if(s.phase==='countdown'){body=`<div class="sh-online-duel-status sh-online1v1-countdown-card"><h2>⏳ Get ready!</h2><strong id="shOnline1v1BigCountdown" class="sh-online1v1-big-countdown">10</strong><p>The match starts automatically when the countdown reaches zero.</p>${r.game==='code_breaker'&&Array.isArray(s.previous_round_code)?`<p>Previous round's correct order:</p><div class="sh-online-duel-colors">${s.previous_round_code.map(c=>`<span style="display:block;width:34px;height:34px;border-radius:9px;background:${SH_ONLINE1V1_COLORS[Number(c)]}"></span>`).join('')}</div>`:''}</div>`}
  else if(r.game==='draw_guess'&&['round_result','review','next_round','between_rounds'].includes(String(s.phase||'').toLowerCase())){body=`<div class="sh-online-duel-status sh-online1v1-countdown-card"><h2>Round complete</h2><strong id="shOnline1v1BigCountdown" class="sh-online1v1-big-countdown">3</strong><p>Next round starts automatically.</p></div>`}
  else if(r.game==='draw_guess'){
@@ -5615,6 +5630,7 @@ renderArcadeOnlineGame=function(r){if(!['draw_guess','code_breaker'].includes(r.
   const serverGuess=Array.isArray(s.last_guess?.[r.my_id])?s.last_guess[r.my_id].map(Number):null;if(!shOnline1v1IgnoreSavedGuess&&(!Array.isArray(shOnline1v1CodeDraft)||shOnline1v1CodeDraft.length===0)&&serverGuess?.length===5)shOnline1v1CodeDraft=[...serverGuess];const draft=shOnline1v1CodeDraft;const sameAsSubmitted=!!serverGuess&&draft.length===5&&draft.every((v,i)=>Number(v)===serverGuess[i]);const fb=sameAsSubmitted?(s.last_feedback?.[r.my_id]||[]):[];const selectedColor=Number.isInteger(shOnline1v1CodeDraft[shOnline1v1SelectedSlot])?SH_ONLINE1V1_COLOR_NAMES[shOnline1v1CodeDraft[shOnline1v1SelectedSlot]]:null;const selectedFeedback=fb[shOnline1v1SelectedSlot]||'';body=`<h2>Crack the five-color code</h2><p>Tap a box below to select it, then tap a color above. Your guess is checked when all five boxes are filled. Your last guess stays visible, just like Party Hub.</p><div class="sh-online-duel-colors">${SH_ONLINE1V1_COLORS.map((c,i)=>`<button class="sh-online-duel-color" style="background:${c}" title="${SH_ONLINE1V1_COLOR_NAMES[i]}" aria-label="${SH_ONLINE1V1_COLOR_NAMES[i]}" onclick="shOnline1v1PickColor(${i})"></button>`).join('')}</div><div class="sh-online-duel-slots">${[0,1,2,3,4].map(i=>{const status=fb[i]||'';return `<button class="sh-online-duel-slot ${status} ${shOnline1v1SelectedSlot===i?'selected':''}" style="${draft[i]===undefined?'':'background:'+SH_ONLINE1V1_COLORS[draft[i]]+'!important'}" onclick="shOnline1v1SelectSlot(${i})" aria-label="Slot ${i+1}${draft[i]!==undefined?', '+SH_ONLINE1V1_COLOR_NAMES[draft[i]]:''}${status?', '+status+' feedback':''}" title="${draft[i]!==undefined?SH_ONLINE1V1_COLOR_NAMES[draft[i]]:'Empty slot'}${status?' · '+status+' feedback':''}">${draft[i]===undefined?'+':''}${status?`<span class="sh-online-duel-feedback ${status}">${status==='green'?'✓':status==='yellow'?'↔':'×'}</span>`:''}</button>`}).join('')}</div><div class="sh-online-duel-slot-status" aria-live="polite">${shOnline1v1SelectedSlot===null?'Tap any box to select it.':`Selected box ${shOnline1v1SelectedSlot+1}: ${selectedColor||'Empty'}${selectedFeedback?' · Previous feedback: '+selectedFeedback.toUpperCase():''}. Choose a color above to replace it.`}</div><div class="sh-online-duel-feedback-legend"><span class="green">✓ GREEN · Right color and position</span><span class="yellow">↔ YELLOW · Right color, wrong position</span><span class="red">× RED · Color not in code</span></div><p class="sh-online-duel-code-help">Tap any filled slot to replace its color. Feedback is private to you.</p><div class="arcade-buttons"><button class="secondary" onclick="shOnline1v1ClearGuess()">Clear Guess</button></div><p>Attempts: ${Number(s.attempt_count?.[r.my_id]||0)} · Opponent attempts: ${Number(s.attempt_count?.[r.host_id===r.my_id?r.guest_id:r.host_id]||0)}</p>`;
  }
  app.innerHTML=`<section class="gc-arcade-panel">${top}<div class="form-box">${body}</div><div class="arcade-room-status" id="shOnline1v1Message">${shArcadeEscape(s.message||'')}</div><button class="secondary" onclick="leaveArcadeRoomView()">Leave match, resume later</button></section>`;
+ if(viewKey)drawViews.set(document.getElementById('shOnline1v1Message'),viewKey);
  if(r.game==='draw_guess'&&s.phase==='drawing'&&s.artist_id===r.my_id)shOnline1v1BindCanvas();if(r.game==='draw_guess'&&s.phase==='guessing'){shOnline1v1PaintCanvas(s.drawing||[]);drawingPreview('shOnline1v1')}shOnline1v1UpdateTimer(r);
 };
 const shOnline1v1OriginalRenderArcadeResult=renderArcadeOnlineResult;
@@ -6440,7 +6456,7 @@ function shSpeakBingoNumber(n){try{if(!('speechSynthesis' in window)||!('SpeechS
     }
     app.innerHTML=`<section class="container sh-private-page"><div class="page"><div class="sh-party-game-top"><button class="secondary" onclick="shPartyExitToLobby()">← Back to Party Hub Lobby</button><div><b>${data.game_key==='bingo'?'🎱 BINGO':'🇵🇭 Pinoy Henyo'}</b><small>${data.game_key==='pinoy_henyo'?'Round '+(s.round_no||1):'75-ball game'}</small></div><strong id="shPartyTimer">${data.game_key==='bingo'?'Automatic caller':(data.deadline_at?Math.max(0,Math.ceil((new Date(data.deadline_at).getTime()-Date.now())/1000))+'s':'')}</strong></div><div class="form-box sh-party-game-card">${body}</div><div class="form-box sh-party-score-card"><h3>🏅 Live Points</h3><div class="sh-party-scoreboard">${scoreboard}</div></div></div></section>`;
   };
-  shPartyStartPolling=function(){if(shPartyPollHandle)clearInterval(shPartyPollHandle);if(shPartyBingoAutoCallHandle)clearInterval(shPartyBingoAutoCallHandle);shPartyBingoAutoCallBusy=false;shPartyBingoAutoIsHost=null;shPartyPollHandle=setInterval(async()=>{try{await shPartyAdvance();const d=await shPartyFetch();if(!d)return;const sig=JSON.stringify(d.state)+d.status+d.updated_at;if(sig!==shPartyGameSignature){shPartyGameSignature=sig;shPartyRenderGame(d);}}catch(e){console.warn('Party Hub sync:',e.message);}},1000);shPartyBingoAutoCallHandle=setInterval(async()=>{const d=shPartyCurrentGameData;if(!d||d.game_key!=='bingo'||d.status!=='playing'||d.state?.phase!=='active'||shPartyBingoAutoCallBusy)return;try{if(shPartyBingoAutoIsHost===null){const info=await shPrivateGetRoomAndPlayers(shPrivateRoomId);shPartyBingoAutoIsHost=info?.room?.host_user_id===currentUser?.id;}if(!shPartyBingoAutoIsHost)return;shPartyBingoAutoCallBusy=true;const {error}=await supabaseClient.rpc('studyhub_party_classic_action',{p_room_id:shPrivateRoomId,p_action:{type:'bingo_call'}});if(error){if(/all 75 numbers/i.test(error.message||'')){clearInterval(shPartyBingoAutoCallHandle);shPartyBingoAutoCallHandle=null;}else console.warn('Party BINGO auto caller:',error.message);}}catch(e){console.warn('Party BINGO auto caller:',e.message);}finally{shPartyBingoAutoCallBusy=false;}},2000);if(shPartyClockHandle)clearInterval(shPartyClockHandle);shPartyClockHandle=setInterval(()=>{const el=document.getElementById('shPartyTimer');if(el&&shPartyCurrentGameData?.deadline_at)el.textContent=Math.max(0,Math.ceil((new Date(shPartyCurrentGameData.deadline_at).getTime()-Date.now())/1000))+'s';},200);};
+  // Use the common poller for non-Bingo games.
   const baseStart=window.startStudyHubPrivateRoomGame;
   startStudyHubPrivateRoomGame=async function(){
     if(!shPrivateRoomId)return;
@@ -6788,13 +6804,16 @@ function shPartyStartPolling(){
   if(shPartyPollBusyAudit||!shPrivateRoomId||!document.getElementById('shPartyTimer'))return;
   shPartyPollBusyAudit=true;
   try{
-   await shPartyAdvance();const data=await shPartyFetch();if(!data)return;
+   const handle=shPartyPollHandle,room=shPrivateRoomId;
+   await shPartyAdvance();
+   if(handle!==shPartyPollHandle||room!==shPrivateRoomId)return;
+   const data=await shPartyFetch();
+   if(!data||handle!==shPartyPollHandle||room!==shPrivateRoomId)return;
    const sig=JSON.stringify({state:data.state,status:data.status,deadline_at:data.deadline_at,game_key:data.game_key});
    shPartyCurrentGameData=data;
    if(sig!==shPartyGameSignature){
     shPartyGameSignature=sig;
-    if(!(data.game_key==='draw_guess'&&data.state?.phase==='drawing'&&data.state?.artist_id===currentUser?.id))shPartyRenderGame(data);
-    else shPartyUpdateClock(data);
+    shPartyRenderGame(data);
    }else shPartyUpdateClock(data);
   }catch(e){console.warn('Party Hub game sync:',e.message);}
   finally{shPartyPollBusyAudit=false;}
@@ -7875,6 +7894,7 @@ shPrivateHandleActiveGame=async function(room){
  /* ---- Party Hub lobby: never lose a "someone joined" event, and re-check every 2 s as a safety net ---- */
  const baseLoad=window.loadStudyHubPrivateRoom;let queued=null;
  window.loadStudyHubPrivateRoom=loadStudyHubPrivateRoom=async function(id){
+  if(id!==shPrivateRoomId||activeDrawRoom(id))return;
   if(shPrivateRoomBusy){queued=id;return;}
   try{await baseLoad.apply(this,arguments);}finally{}
   if(queued){const q=queued;queued=null;await window.loadStudyHubPrivateRoom(q);}
@@ -8181,6 +8201,7 @@ shPrivateHandleActiveGame=async function(room){
   };
  }
 })();
+
 
 
 </script>
