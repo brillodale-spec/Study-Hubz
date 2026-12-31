@@ -2621,7 +2621,7 @@ function updateOnlineCountdown(m){
 }
 function profileBadge(name,avatar,small=false){
     const size=small?44:58;
-    const image=avatar?`<img src="${avatar}" alt="" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover">`:
+    const image=avatar?`<img src="${onlineEscape(avatar)}" alt="" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover">`:
       `<div style="width:${size}px;height:${size}px;border-radius:50%;display:grid;place-items:center;background:#dbeafe;color:#1d4ed8;font-weight:800;font-size:${small?18:22}px">${onlineEscape((name||'P').slice(0,1).toUpperCase())}</div>`;
     return `<div style="display:flex;align-items:center;gap:10px;justify-content:center">${image}<b>${onlineEscape(name||'Player')}</b></div>`;
 }
@@ -3048,14 +3048,14 @@ let shPrivateRoomChannel = null;
 let shPrivateRoomId = null;
 let shPrivateRoomBusy = false;
 const SH_PRIVATE_GAMES = [
-  {value:'draw_guess',label:'Draw and Guess',icon:'🎨',minPlayers:3,maxPlayers:10,players:'3–10'},
-  {value:'word_chain',label:'Word Chain Clash',icon:'🔤',minPlayers:3,maxPlayers:10,players:'3–10'},
-  {value:'code_breaker',label:'Code Breaker',icon:'🔐',minPlayers:3,maxPlayers:10,players:'3–10'},
-  {value:'bingo',label:'BINGO',icon:'🎱',minPlayers:3,maxPlayers:10,players:'3–10'},
-  {value:'pinoy_henyo',label:'Pinoy Henyo',icon:'🇵🇭',minPlayers:3,maxPlayers:10,players:'3–10'}
+  {value:'draw_guess',label:'Draw and Guess',icon:'🎨',minPlayers:2,maxPlayers:10,players:'2–10'},
+  {value:'word_chain',label:'Word Chain Clash',icon:'🔤',minPlayers:2,maxPlayers:10,players:'2–10'},
+  {value:'code_breaker',label:'Code Breaker',icon:'🔐',minPlayers:2,maxPlayers:10,players:'2–10'},
+  {value:'bingo',label:'BINGO',icon:'🎱',minPlayers:2,maxPlayers:10,players:'2–10'},
+  {value:'pinoy_henyo',label:'Pinoy Henyo',icon:'🇵🇭',minPlayers:2,maxPlayers:10,players:'2–10'}
 ];
 function shPrivateEscape(value){return escapeHTML(String(value ?? ''));}
-function shPrivateAvatar(value){const url=String(value||'');return /^https:\/\//i.test(url)&&url.length<=500?url:'';}
+function shPrivateAvatar(value){const url=String(value||'');if(url.length<=24000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(url))return url;return /^https:\/\//i.test(url)&&url.length<=500?url:'';}
 function shPrivateGameLabel(value){return SH_PRIVATE_GAMES.find(g=>g.value===value)?.label||'No game selected';}
 async function shPrivateStopRealtime(){
   if(shPrivateRoomChannel){try{await supabaseClient.removeChannel(shPrivateRoomChannel);}catch(e){console.warn('Private room channel cleanup:',e);}shPrivateRoomChannel=null;}
@@ -5424,18 +5424,6 @@ showStudyHubPrivateRooms=function(){
   loadStudyHubPrivateMyRooms();
 };
 
-const shPrivateBaseRenderRoom=renderStudyHubPrivateRoom;
-renderStudyHubPrivateRoom=function(room,players,messages){
-  const app=document.getElementById('app');if(!app)return;
-  const me=players.find(p=>p.user_id===currentUser?.id),isHost=room.host_user_id===currentUser?.id;
-  const playerRows=players.map(p=>`<div class="sh-room-player"><div class="sh-room-player-avatar">${shPrivateAvatar(p.avatar_url)?`<img src="${shPrivateEscape(shPrivateAvatar(p.avatar_url))}" alt="">`:'👤'}</div><div class="sh-room-player-meta"><b>${shPrivateEscape(p.display_name||'Player')}</b><small>${p.user_id===room.host_user_id?'👑 Host':(p.is_ready?'✓ Ready':'Not ready')}</small></div>${p.user_id===currentUser?.id?'<span class="sh-room-you">You</span>':''}${isHost&&p.user_id!==currentUser?.id?`<button class="secondary sh-room-small" onclick="transferStudyHubPrivateRoomHost('${p.user_id}')">Make host</button><button class="secondary sh-room-small" onclick="kickStudyHubPrivateRoomPlayer('${p.user_id}')">Remove</button>`:''}</div>`).join('');
-  const chatRows=messages.map(m=>`<div class="sh-room-message"><b>${shPrivateEscape(m.display_name||'Player')}</b><span>${shPrivateEscape(m.message)}</span><small>${new Date(m.created_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</small></div>`).join('');
-  const gameOptions='<option value="">Select a game</option>'+SH_PRIVATE_GAMES.map(g=>`<option value="${g.value}" ${room.selected_game===g.value?'selected':''}>${g.icon} ${g.label} · ${g.players} players</option>`).join('');
-  const isLaunching=['launching','playing'].includes(room.active_game_status);
-  const isFinished=room.active_game_status==='finished';
-  app.innerHTML=`<section class="container sh-private-page"><div class="page"><span class="back" onclick="leaveStudyHubPrivateRoom()">← Leave Room</span><div class="sh-private-room-head"><div class="sh-room-title-area"><div class="gc-eyebrow">PARTY HUB · PRIVATE ROOM LOBBY</div><h1>${shPrivateEscape(room.room_name||'StudyHub Room')}</h1><p class="muted">Share this 5-digit code with your friends.</p>${isHost?`<div class="sh-room-name-editor"><label for="shPrivateRenameInput">ROOM NAME</label><div class="sh-room-name-edit-row"><input id="shPrivateRenameInput" maxlength="40" value="${shPrivateEscape(room.room_name||'StudyHub Room')}" aria-label="New room name"><button class="gc-create-button" onclick="renameStudyHubPrivateRoom()">Save Room Name</button></div></div>`:''}</div><div class="sh-room-code-wrap"><small>ROOM CODE</small><strong>${shPrivateEscape(room.room_code)}</strong><button class="secondary" onclick="copyStudyHubPrivateRoomCode('${shPrivateEscape(room.room_code)}')">Copy code</button></div></div><div class="sh-private-lobby-grid"><section class="form-box"><div class="sh-room-section-head"><h2>👥 Players (${players.length}/${room.max_players||4})</h2><span class="sh-room-state">${room.is_locked?'🔒 Locked':(players.length >= (room.max_players||4)?'🔴 Full':'🟢 Open')}</span></div><div class="sh-room-player-list">${playerRows||'<p class="muted">Waiting for players...</p>'}</div>${isHost?`<div class="sh-room-capacity"><label for="shPrivateCapacitySelect">ROOM PLAYER LIMIT</label><div class="sh-room-capacity-row"><select id="shPrivateCapacitySelect">${Array.from({length:8},(_,i)=>i+3).map(n=>`<option value="${n}" ${n===(room.max_players||4)?'selected':''} ${n<players.length?'disabled':''}>${n} players</option>`).join('')}</select><button class="secondary sh-room-large-button" onclick="updateStudyHubPrivateRoomCapacity()">Update Limit</button></div><small>Choose the maximum number of people allowed in this lobby.</small></div>`:''}<div class="sh-room-controls">${me?`<button class="${me.is_ready?'secondary':'gc-create-button'}" onclick="setStudyHubPrivateRoomReady(${!me.is_ready})">${me.is_ready?'Not Ready':'✓ Ready'}</button>`:''}${isHost?`<button class="secondary" onclick="toggleStudyHubPrivateRoomLock(${!room.is_locked})">${room.is_locked?'Unlock Room':'Lock Room'}</button><button class="secondary" onclick="closeStudyHubPrivateRoom()">Close Room</button>`:''}</div><p class="muted">The host can transfer ownership, remove players, lock or unlock the room, and close it.</p></section><section class="form-box"><h2>🎮 Game Selection</h2><p class="muted">Choose a group game. Every Party Hub game requires at least 3 players.</p>${isHost?`<label for="shPrivateSelectedGame">Choose a game</label><select id="shPrivateSelectedGame">${gameOptions}</select><button class="gc-create-button" onclick="saveStudyHubPrivateRoomGame()">Save Game Selection</button><div class="sh-party-match-settings"><h3>⚙️ Match Settings</h3><label for="shPrivateMatchRounds">Number of rounds</label><select id="shPrivateMatchRounds" onchange="window.shPrivateMatchSettingsSaved=false;const b=this.closest('.sh-party-match-settings').querySelector('.sh-room-settings-button');if(b){b.classList.remove('sh-room-settings-saved');b.classList.add('sh-room-settings-unsaved');b.textContent='Save Match Settings';}">${[1,3,5,7,10,15,20].map(n=>`<option value="${n}" ${n===Number(room.match_rounds||5)?'selected':''}>${n} rounds</option>`).join('')}</select><label for="shPrivateTurnSeconds">Timer per round / turn</label><select id="shPrivateTurnSeconds" onchange="window.shPrivateMatchSettingsSaved=false;const b=this.closest('.sh-party-match-settings').querySelector('.sh-room-settings-button');if(b){b.classList.remove('sh-room-settings-saved');b.classList.add('sh-room-settings-unsaved');b.textContent='Save Match Settings';}">${[10,15,20,30,45,60,90,120,180].map(n=>`<option value="${n}" ${n===Number(room.turn_seconds||60)?'selected':''}>${n} seconds</option>`).join('')}</select><button class="sh-room-large-button sh-room-settings-button sh-room-settings-saved" onclick="saveStudyHubPrivateRoomMatchSettings()">✓ Settings Saved</button><small>Your saved settings will be used when the host starts the next match.</small></div>`:`<div class="sh-room-selected-game">${shPrivateEscape(shPrivateGameLabel(room.selected_game))}</div><p class="muted">Rounds: ${Number(room.match_rounds)||5} · Timer: ${Number(room.turn_seconds)||60} seconds</p>`}<p class="muted">Selected game: <b>${shPrivateEscape(shPrivateGameLabel(room.selected_game))}</b></p>${isLaunching?`<div class="sh-room-coming-note">Match is launching. Reconnecting players will be sent into the same match.</div>`:isFinished?`<div class="sh-room-coming-note">The match has finished. Any room member can return everyone to the shared lobby.</div><button class="gc-create-button" onclick="resetStudyHubPrivateRoomGame()">Return to Lobby</button>`:`<div class="sh-room-coming-note">At least 3 players must join and everyone must be ready. Party Hub will only launch group-game engines.</div>${isHost?`<button class="gc-create-button sh-private-start-button" id="shPrivateStartGameBtn" disabled>Group game engine not connected yet</button>`:''}`}</section></div><section class="form-box sh-room-chat"><div class="sh-room-section-head"><h2>💬 Room Chat</h2><span class="muted">Members only</span></div><div id="shPrivateChatMessages" class="sh-room-chat-messages">${chatRows||'<p class="muted">No messages yet. Say hello!</p>'}</div><div class="sh-room-chat-compose"><input id="shPrivateChatInput" maxlength="500" placeholder="Write a message..." onkeydown="if(event.key==='Enter')sendStudyHubPrivateRoomMessage()"><button class="gc-create-button" onclick="sendStudyHubPrivateRoomMessage()">Send</button></div></section></div></section>`;
-  const chat=document.getElementById('shPrivateChatMessages');if(chat)chat.scrollTop=chat.scrollHeight;
-};
 async function saveStudyHubPrivateRoomGame(){const game=document.getElementById('shPrivateSelectedGame')?.value||'';if(!game){alert('Choose a game first.');return;}const spec=SH_PRIVATE_GAMES.find(g=>g.value===game);try{const {room,players}=await shPrivateGetRoomAndPlayers(shPrivateRoomId);if(players.length>spec.maxPlayers){alert(spec.label+' supports up to '+spec.maxPlayers+' players. Remove extra players first.');return;}await shPrivateRpc('studyhub_private_room_set_game',{p_room_id:shPrivateRoomId,p_game:game});if(shPrivateRoomId)await loadStudyHubPrivateRoom(shPrivateRoomId);}catch(e){alert(e.message||'Could not save game selection.');}}
 async function saveStudyHubPrivateRoomMatchSettings(){const rounds=Number(document.getElementById('shPrivateMatchRounds')?.value||5);const seconds=Number(document.getElementById('shPrivateTurnSeconds')?.value||60);try{const {error}=await supabaseClient.rpc('studyhub_private_room_set_match_settings',{p_room_id:shPrivateRoomId,p_rounds:rounds,p_turn_seconds:seconds});if(error)throw error;await loadStudyHubPrivateRoom(shPrivateRoomId);alert('Match settings saved.');}catch(e){alert(e.message||'Could not save match settings. Apply the latest Party Hub SQL migration.');}}
 async function resetStudyHubPrivateRoomGame(){if(!confirm('Return all players to the Party Hub lobby?'))return;try{await shPrivateRpc('studyhub_private_room_reset_game',{p_room_id:shPrivateRoomId});if(shPrivateRoomId)await loadStudyHubPrivateRoom(shPrivateRoomId);}catch(e){alert(e.message||'Could not reopen the lobby.');}}
@@ -5451,7 +5439,8 @@ function shPartyStop(){if(shPartyPollHandle){clearInterval(shPartyPollHandle);sh
 function shPartyEsc(v){return shPrivateEscape(v);}
 function shPartyPlayers(state){return Array.isArray(state?.players)?state.players:[];}
 function shPartyName(state,id){return shPartyPlayers(state).find(p=>p.user_id===id)?.name||'Player';}
-function shPartyScoreboard(state){return [...shPartyPlayers(state)].sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0)).map((p,i)=>`<div class="sh-party-score-row"><span>${i+1}. ${shPartyEsc(p.name)}${p.eliminated?' <small>(Eliminated)</small>':''}</span><b>${Number(p.score)||0} pts</b></div>`).join('');}
+let partyPortraits=new Map();
+function shPartyScoreboard(state){return [...shPartyPlayers(state)].sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0)).map((p,i)=>`<div class="sh-party-score-row"><span>${i+1}. ${partyPortraits.get(p.user_id)?`<img width="32" height="32" style="border-radius:50%;vertical-align:middle;object-fit:cover" src="${shPartyEsc(partyPortraits.get(p.user_id))}" alt="">`:""} ${shPartyEsc(p.name)}${p.eliminated?' <small>(Eliminated)</small>':''}</span><b>${Number(p.score)||0} pts</b></div>`).join('');}
 async function shPartyRpc(action){const {data,error}=await supabaseClient.rpc('studyhub_party_game_action',{p_room_id:shPrivateRoomId,p_action:action});if(error)throw error;return data;}
 async function shPartyFetch(){if(!shPrivateRoomId)return null;const {data,error}=await supabaseClient.rpc('studyhub_party_game_get',{p_room_id:shPrivateRoomId});if(error)throw error;return data;}
 async function shPartyAdvance(){if(!shPrivateRoomId)return;const {error}=await supabaseClient.rpc('studyhub_party_game_advance',{p_room_id:shPrivateRoomId});if(error)console.warn('Party Hub game clock:',error.message);}
@@ -5501,11 +5490,11 @@ async function shPartyLoadExisting(){try{const d=await shPartyFetch();if(d){shPa
 
 // Party Hub supports group-only games with 3-10 players.
 SH_PRIVATE_GAMES.splice(0,SH_PRIVATE_GAMES.length,
- {value:'draw_guess',label:'Draw and Guess',icon:'🎨',minPlayers:3,maxPlayers:10,players:'3–10'},
- {value:'word_chain',label:'Word Chain Clash',icon:'🔤',minPlayers:3,maxPlayers:10,players:'3–10'},
- {value:'code_breaker',label:'Code Breaker',icon:'🔐',minPlayers:3,maxPlayers:10,players:'3–10'},
- {value:'bingo',label:'BINGO',icon:'🎱',minPlayers:3,maxPlayers:10,players:'3–10'},
- {value:'pinoy_henyo',label:'Pinoy Henyo',icon:'🇵🇭',minPlayers:3,maxPlayers:10,players:'3–10'}
+ {value:'draw_guess',label:'Draw and Guess',icon:'🎨',minPlayers:2,maxPlayers:10,players:'2–10'},
+ {value:'word_chain',label:'Word Chain Clash',icon:'🔤',minPlayers:2,maxPlayers:10,players:'2–10'},
+ {value:'code_breaker',label:'Code Breaker',icon:'🔐',minPlayers:2,maxPlayers:10,players:'2–10'},
+ {value:'bingo',label:'BINGO',icon:'🎱',minPlayers:2,maxPlayers:10,players:'2–10'},
+ {value:'pinoy_henyo',label:'Pinoy Henyo',icon:'🇵🇭',minPlayers:2,maxPlayers:10,players:'2–10'}
 );
 function showStudyHubPrivateRooms(){
   if(shPrivateReturnRoomId)return shPartyExitToLobby();
@@ -5524,7 +5513,7 @@ function showStudyHubPrivateRooms(){
   loadStudyHubPrivateMyRooms();
 };
 
-function renderStudyHubPrivateRoom(room,players,messages){const app=document.getElementById('app');if(!app)return;const me=players.find(p=>p.user_id===currentUser?.id),isHost=room.host_user_id===currentUser?.id;const playerRows=players.map(p=>`<div class="sh-room-player"><div class="sh-room-player-avatar">${shPrivateAvatar(p.avatar_url)?`<img src="${shPartyEsc(shPrivateAvatar(p.avatar_url))}" alt="">`:'👤'}</div><div class="sh-room-player-meta"><b>${shPartyEsc(p.display_name||'Player')}</b><small>${p.user_id===room.host_user_id?'👑 Host':p.is_ready?'✓ Ready':'Not ready'}</small></div>${p.user_id===currentUser?.id?'<span class="sh-room-you">You</span>':''}${isHost&&p.user_id!==currentUser?.id?`<button class="secondary sh-room-small" onclick="transferStudyHubPrivateRoomHost('${p.user_id}')">Make host</button><button class="secondary sh-room-small" onclick="kickStudyHubPrivateRoomPlayer('${p.user_id}')">Remove</button>`:''}</div>`).join('');const chatRows=messages.map(m=>`<div class="sh-room-message"><b>${shPartyEsc(m.display_name||'Player')}</b><span>${shPartyEsc(m.message)}</span><small>${new Date(m.created_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</small></div>`).join('');const gameOptions='<option value="">Select a game</option>'+SH_PRIVATE_GAMES.map(g=>`<option value="${g.value}" ${room.selected_game===g.value?'selected':''}>${g.icon} ${g.label} · ${g.players} players</option>`).join('');const readyCount=players.filter(p=>p.is_ready).length;app.innerHTML=`<section class="container sh-private-page"><div class="page"><span class="back" onclick="showStudyHubPrivateRooms()">← Back to Party Hub</span><div class="sh-private-room-head"><div class="sh-room-title-area"><div class="gc-eyebrow">PARTY HUB · PRIVATE ROOM</div><h1>${shPartyEsc(room.room_name||'StudyHub Room')}</h1><p class="muted">Share this 5-digit code with your friends.</p>${isHost?`<div class="sh-room-name-editor"><label for="shPrivateRenameInput">ROOM NAME</label><div class="sh-room-name-edit-row"><input id="shPrivateRenameInput" maxlength="40" value="${shPartyEsc(room.room_name||'StudyHub Room')}"><button class="gc-create-button" onclick="renameStudyHubPrivateRoom()">Save Room Name</button></div></div>`:''}</div><div class="sh-room-code-wrap"><small>ROOM CODE</small><strong>${shPartyEsc(room.room_code)}</strong><button class="secondary" onclick="copyStudyHubPrivateRoomCode('${shPartyEsc(room.room_code)}')">Copy code</button><button class="gc-create-button" onclick="studyHubOpenInvitePicker('${shPartyEsc(room.room_code)}','${shPartyEsc(room.selected_game||'party_hub')}','party_hub')">Invite Friends</button></div></div><div class="sh-private-lobby-grid"><section class="form-box"><div class="sh-room-section-head"><h2>👥 Players (${players.length}/${room.max_players||3})</h2><span class="sh-room-state">${room.is_locked?'🔒 Locked':players.length>=(room.max_players||3)?'🔴 Full':'🟢 Open'}</span></div><div class="sh-room-player-list">${playerRows||'<p>No players yet.</p>'}</div>${isHost?`<div class="sh-room-capacity"><label for="shPrivateCapacitySelect">ROOM PLAYER LIMIT</label><div class="sh-room-capacity-row"><select id="shPrivateCapacitySelect">${Array.from({length:8},(_,i)=>i+3).map(n=>`<option value="${n}" ${n===(room.max_players||3)?'selected':''} ${n<players.length?'disabled':''}>${n} players</option>`).join('')}</select><button class="secondary sh-room-large-button" onclick="updateStudyHubPrivateRoomCapacity()">Update Limit</button></div></div>`:''}<div class="sh-room-controls">${me?`<button class="${me.is_ready?'secondary':'gc-create-button'}" onclick="setStudyHubPrivateRoomReady(${!me.is_ready})">${me.is_ready?'Not Ready':'✓ Ready'}</button>`:''}${isHost?`<button class="secondary" onclick="toggleStudyHubPrivateRoomLock(${!room.is_locked})">${room.is_locked?'Unlock Room':'Lock Room'}</button><button class="secondary" onclick="closeStudyHubPrivateRoom()">Close Room</button>`:''}</div><p class="muted">Ready: ${readyCount}/${players.length}. All players must be ready before the host starts.</p></section><section class="form-box"><h2>🎮 Game Setup</h2>${isHost?`<label for="shPrivateSelectedGame">Choose a group game</label><select id="shPrivateSelectedGame">${gameOptions}</select><button class="gc-create-button" onclick="saveStudyHubPrivateRoomGame()">Save Game Selection</button><div class="sh-party-match-settings"><h3>⚙️ Match Settings</h3><label for="shPrivateMatchRounds">Number of rounds</label><select id="shPrivateMatchRounds" onchange="window.shPrivateMatchSettingsSaved=false;const b=this.closest('.sh-party-match-settings').querySelector('.sh-room-settings-button');if(b){b.classList.remove('sh-room-settings-saved');b.classList.add('sh-room-settings-unsaved');b.textContent='Save Match Settings';}">${[1,2,3,5,7,10,15,20].map(n=>`<option value="${n}" ${n===Number(room.match_rounds||5)?'selected':''}>${n} rounds</option>`).join('')}</select><label for="shPrivateTurnSeconds">Turn / match timer</label><select id="shPrivateTurnSeconds" onchange="window.shPrivateMatchSettingsSaved=false;const b=this.closest('.sh-party-match-settings').querySelector('.sh-room-settings-button');if(b){b.classList.remove('sh-room-settings-saved');b.classList.add('sh-room-settings-unsaved');b.textContent='Save Match Settings';}">${[10,15,20,30,45,60,90,120,180].map(n=>`<option value="${n}" ${n===Number(room.turn_seconds||30)?'selected':''}>${n} seconds</option>`).join('')}</select><button class="sh-room-large-button sh-room-settings-button sh-room-settings-saved" onclick="saveStudyHubPrivateRoomMatchSettings()">✓ Settings Saved</button><small>Draw and Guess uses a fixed 60-second drawing timer. The host timer controls the guessing window. Word Chain uses this timer per turn. Code Breaker uses it for the whole round.</small></div>`:`<p>Selected game: <b>${shPartyEsc(shPrivateGameLabel(room.selected_game))}</b></p><p>${Number(room.match_rounds)||5} rounds · ${Number(room.turn_seconds)||30}-second timer</p>`}<p>Selected: <b>${shPartyEsc(shPrivateGameLabel(room.selected_game))}</b></p>${isHost?`<button class="gc-create-button sh-private-start-button" onclick="startStudyHubPrivateRoomGame()" ${players.length<3||!room.selected_game||!players.every(p=>p.is_ready)?'disabled':''}>Start Match</button>`:`<p class="sh-room-coming-note">Waiting for the host to start the match.</p>`}<p class="muted">3-second countdown before every new round. Players tied for first place enter a sudden-death rematch.</p></section></div><section class="form-box sh-room-chat"><div class="sh-room-section-head"><h2>💬 Room Chat</h2><span class="muted">Members only</span></div><div id="shPrivateChatMessages" class="sh-room-chat-messages">${chatRows||'<p class="muted">No messages yet.</p>'}</div><div class="sh-room-chat-compose"><input id="shPrivateChatInput" maxlength="500" placeholder="Write a message..." onkeydown="if(event.key==='Enter')sendStudyHubPrivateRoomMessage()"><button class="gc-create-button" onclick="sendStudyHubPrivateRoomMessage()">Send</button></div></section></div></section>`;const chat=document.getElementById('shPrivateChatMessages');if(chat)chat.scrollTop=chat.scrollHeight;shPartyLoadExisting();}
+function renderStudyHubPrivateRoom(room,players,messages){const app=document.getElementById('app');if(!app)return;const me=players.find(p=>p.user_id===currentUser?.id),isHost=room.host_user_id===currentUser?.id;partyPortraits=new Map(players.map(p=>[p.user_id,shPrivateAvatar(p.avatar_url)]));const playerRows=players.map(p=>`<div class="sh-room-player"><div class="sh-room-player-avatar">${shPrivateAvatar(p.avatar_url)?`<img src="${shPartyEsc(shPrivateAvatar(p.avatar_url))}" alt="">`:'👤'}</div><div class="sh-room-player-meta"><b>${shPartyEsc(p.display_name||'Player')}</b><small>${p.user_id===room.host_user_id?(p.is_ready?'👑 Host · Ready':'👑 Host · Not ready'):p.is_ready?'✓ Ready':'Not ready'}</small></div>${p.user_id===currentUser?.id?'<span class="sh-room-you">You</span>':''}${isHost&&p.user_id!==currentUser?.id?`<button class="secondary sh-room-small" onclick="transferStudyHubPrivateRoomHost('${p.user_id}')">Make host</button><button class="secondary sh-room-small" onclick="kickStudyHubPrivateRoomPlayer('${p.user_id}')">Remove</button>`:''}</div>`).join('');const chatRows=messages.map(m=>`<div class="sh-room-message"><b>${shPartyEsc(m.display_name||'Player')}</b><span>${shPartyEsc(m.message)}</span><small>${new Date(m.created_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</small></div>`).join('');const gameOptions='<option value="">Select a game</option>'+SH_PRIVATE_GAMES.map(g=>`<option value="${g.value}" ${room.selected_game===g.value?'selected':''}>${g.icon} ${g.label} · ${g.players} players</option>`).join('');const readyCount=players.filter(p=>p.is_ready).length;app.innerHTML=`<section class="container sh-private-page"><div class="page"><span class="back" onclick="showStudyHubPrivateRooms()">← Back to Party Hub</span><div class="sh-private-room-head"><div class="sh-room-title-area"><div class="gc-eyebrow">PARTY HUB · PRIVATE ROOM</div><h1>${shPartyEsc(room.room_name||'StudyHub Room')}</h1><p class="muted">Share this 5-digit code with your friends.</p>${isHost?`<div class="sh-room-name-editor"><label for="shPrivateRenameInput">ROOM NAME</label><div class="sh-room-name-edit-row"><input id="shPrivateRenameInput" maxlength="40" value="${shPartyEsc(room.room_name||'StudyHub Room')}"><button class="gc-create-button" onclick="renameStudyHubPrivateRoom()">Save Room Name</button></div></div>`:''}</div><div class="sh-room-code-wrap"><small>ROOM CODE</small><strong>${shPartyEsc(room.room_code)}</strong><button class="secondary" onclick="copyStudyHubPrivateRoomCode('${shPartyEsc(room.room_code)}')">Copy code</button><button class="gc-create-button" onclick="studyHubOpenInvitePicker('${shPartyEsc(room.room_code)}','${shPartyEsc(room.selected_game||'party_hub')}','party_hub')">Invite Friends</button></div></div><div class="sh-private-lobby-grid"><section class="form-box"><div class="sh-room-section-head"><h2>👥 Players (${players.length}/${room.max_players||3})</h2><span class="sh-room-state">${room.is_locked?'🔒 Locked':players.length>=(room.max_players||3)?'🔴 Full':'🟢 Open'}</span></div><div class="sh-room-player-list">${playerRows||'<p>No players yet.</p>'}</div>${isHost?`<div class="sh-room-capacity"><label for="shPrivateCapacitySelect">ROOM PLAYER LIMIT</label><div class="sh-room-capacity-row"><select id="shPrivateCapacitySelect">${Array.from({length:8},(_,i)=>i+3).map(n=>`<option value="${n}" ${n===(room.max_players||3)?'selected':''} ${n<players.length?'disabled':''}>${n} players</option>`).join('')}</select><button class="secondary sh-room-large-button" onclick="updateStudyHubPrivateRoomCapacity()">Update Limit</button></div></div>`:''}<div class="sh-room-controls">${me?`<button class="${me.is_ready?'secondary':'gc-create-button'}" onclick="setStudyHubPrivateRoomReady(${!me.is_ready})">${me.is_ready?'Not Ready':'✓ Ready'}</button>`:''}${isHost?`<button class="secondary" onclick="toggleStudyHubPrivateRoomLock(${!room.is_locked})">${room.is_locked?'Unlock Room':'Lock Room'}</button><button class="secondary" onclick="closeStudyHubPrivateRoom()">Close Room</button>`:''}</div><p class="muted">Ready: ${readyCount}/${players.length}. At least 2 players must join. Select and save a game, then everyone must be ready.</p></section><section class="form-box"><h2>🎮 Game Setup</h2>${isHost?`<label for="shPrivateSelectedGame">Choose a group game</label><select id="shPrivateSelectedGame">${gameOptions}</select><button class="gc-create-button" onclick="saveStudyHubPrivateRoomGame()">Save Game Selection</button><div class="sh-party-match-settings"><h3>⚙️ Match Settings</h3><label for="shPrivateMatchRounds">Number of rounds</label><select id="shPrivateMatchRounds" onchange="window.shPrivateMatchSettingsSaved=false;const b=this.closest('.sh-party-match-settings').querySelector('.sh-room-settings-button');if(b){b.classList.remove('sh-room-settings-saved');b.classList.add('sh-room-settings-unsaved');b.textContent='Save Match Settings';}">${[1,2,3,5,7,10,15,20].map(n=>`<option value="${n}" ${n===Number(room.match_rounds||5)?'selected':''}>${n} rounds</option>`).join('')}</select><label for="shPrivateTurnSeconds">Turn / match timer</label><select id="shPrivateTurnSeconds" onchange="window.shPrivateMatchSettingsSaved=false;const b=this.closest('.sh-party-match-settings').querySelector('.sh-room-settings-button');if(b){b.classList.remove('sh-room-settings-saved');b.classList.add('sh-room-settings-unsaved');b.textContent='Save Match Settings';}">${[10,15,20,30,45,60,90,120,180].map(n=>`<option value="${n}" ${n===Number(room.turn_seconds||30)?'selected':''}>${n} seconds</option>`).join('')}</select><button class="sh-room-large-button sh-room-settings-button sh-room-settings-saved" onclick="saveStudyHubPrivateRoomMatchSettings()">✓ Settings Saved</button><small>Draw and Guess uses a fixed 60-second drawing timer. The host timer controls the guessing window. Word Chain uses this timer per turn. Code Breaker uses it for the whole round.</small></div>`:`<p>Selected game: <b>${shPartyEsc(shPrivateGameLabel(room.selected_game))}</b></p><p>${Number(room.match_rounds)||5} rounds · ${Number(room.turn_seconds)||30}-second timer</p>`}<p>Selected: <b>${shPartyEsc(shPrivateGameLabel(room.selected_game))}</b></p>${isHost?`<button class="gc-create-button sh-private-start-button" onclick="startStudyHubPrivateRoomGame()" ${players.length<2||!room.selected_game||!players.every(p=>p.is_ready)?'disabled':''}>Start Match</button>`:`<p class="sh-room-coming-note">Waiting for the host to start the match.</p>`}<p class="muted">3-second countdown before every new round. Players tied for first place enter a sudden-death rematch.</p></section></div><section class="form-box sh-room-chat"><div class="sh-room-section-head"><h2>💬 Room Chat</h2><span class="muted">Members only</span></div><div id="shPrivateChatMessages" class="sh-room-chat-messages">${chatRows||'<p class="muted">No messages yet.</p>'}</div><div class="sh-room-chat-compose"><input id="shPrivateChatInput" maxlength="500" placeholder="Write a message..." onkeydown="if(event.key==='Enter')sendStudyHubPrivateRoomMessage()"><button class="gc-create-button" onclick="sendStudyHubPrivateRoomMessage()">Send</button></div></section></div></section>`;const chat=document.getElementById('shPrivateChatMessages');if(chat)chat.scrollTop=chat.scrollHeight;shPartyLoadExisting();}
 async function saveStudyHubPrivateRoomGame(){const game=document.getElementById('shPrivateSelectedGame')?.value||'';if(!game){alert('Choose a game first.');return;}const spec=SH_PRIVATE_GAMES.find(g=>g.value===game);try{const {room,players}=await shPrivateGetRoomAndPlayers(shPrivateRoomId);if(players.length>spec.maxPlayers){alert(spec.label+' supports up to '+spec.maxPlayers+' players. Remove extra players first.');return;}await shPrivateRpc('studyhub_private_room_set_game',{p_room_id:shPrivateRoomId,p_game:game});await loadStudyHubPrivateRoom(shPrivateRoomId);}catch(e){alert(e.message||'Could not save game selection.');}}
 async function saveStudyHubPrivateRoomMatchSettings(){const rounds=Number(document.getElementById('shPrivateMatchRounds')?.value||5),seconds=Number(document.getElementById('shPrivateTurnSeconds')?.value||30),btn=document.querySelector('.sh-room-settings-button');if(btn){btn.disabled=true;btn.textContent='Saving...';btn.classList.remove('sh-room-settings-saved','sh-room-settings-unsaved');}try{await shPrivateRpc('studyhub_private_room_set_match_settings',{p_room_id:shPrivateRoomId,p_rounds:rounds,p_turn_seconds:seconds});window.shPrivateMatchSettingsSaved=true;await loadStudyHubPrivateRoom(shPrivateRoomId);const saved=document.querySelector('.sh-room-settings-button');if(saved){saved.disabled=false;saved.textContent='✓ Settings Saved';saved.classList.add('sh-room-settings-saved');saved.classList.remove('sh-room-settings-unsaved');}alert('Match settings saved.');}catch(e){if(btn){btn.disabled=false;btn.textContent='Save Match Settings';btn.classList.add('sh-room-settings-unsaved');}alert(e.message||'Could not save settings.');}}
 async function resetStudyHubPrivateRoomGame(){if(!confirm('Return everyone in this room to the Party Hub lobby? All players will become Not Ready.'))return;try{shPartyStop();await shPrivateRpc('studyhub_private_room_reset_game',{p_room_id:shPrivateRoomId});if(shPrivateRoomId)await loadStudyHubPrivateRoom(shPrivateRoomId);}catch(e){alert(e.message||'Could not reopen the lobby.');}}
@@ -6162,7 +6151,7 @@ async function openStudyHubFriendProfile(userId){
    if(!currentUser||currentUser.is_anonymous)throw new Error('Log in to invite friends to an online match.');
    const {data,error}=await supabaseClient.rpc('studyhub_friends_list');if(error)throw error;
    const friends=Array.isArray(data)?data:[];
-   const online=friends.filter(f=>f.is_online);
+   const online=roomType==='party_hub'?friends:friends.filter(f=>f.is_online);
    const html=online.length?online.map(f=>`<label class="sh-invite-friend-row"><input type="checkbox" value="${esc(f.user_id)}"><span>${esc(f.username||f.display_name||'Player')}</span><small>${esc(f.friend_id||'')}</small></label>`).join(''):'<p class="muted">No friends are currently shown as online.</p>';
    document.getElementById('shInvitePicker')?.remove();
    const modal=document.createElement('div');modal.id='shInvitePicker';modal.className='sh-invite-modal';
@@ -6391,11 +6380,11 @@ function shSpeakBingoNumber(n){try{if(!('speechSynthesis' in window)||!('SpeechS
   const oldLabel=window.shPrivateGameLabel;
   if(Array.isArray(SH_PRIVATE_GAMES)){
     SH_PRIVATE_GAMES.splice(0,SH_PRIVATE_GAMES.length,
-      {value:'draw_guess',label:'Draw and Guess',icon:'🎨',minPlayers:3,maxPlayers:10,players:'3–10'},
-      {value:'word_chain',label:'Word Chain Clash',icon:'🔤',minPlayers:3,maxPlayers:10,players:'3–10'},
-      {value:'code_breaker',label:'Code Breaker',icon:'🔐',minPlayers:3,maxPlayers:10,players:'3–10'},
-      {value:'bingo',label:'BINGO',icon:'🎱',minPlayers:3,maxPlayers:10,players:'3–10'},
-      {value:'pinoy_henyo',label:'Pinoy Henyo',icon:'🇵🇭',minPlayers:3,maxPlayers:10,players:'3–10'}
+      {value:'draw_guess',label:'Draw and Guess',icon:'🎨',minPlayers:2,maxPlayers:10,players:'2–10'},
+      {value:'word_chain',label:'Word Chain Clash',icon:'🔤',minPlayers:2,maxPlayers:10,players:'2–10'},
+      {value:'code_breaker',label:'Code Breaker',icon:'🔐',minPlayers:2,maxPlayers:10,players:'2–10'},
+      {value:'bingo',label:'BINGO',icon:'🎱',minPlayers:2,maxPlayers:10,players:'2–10'},
+      {value:'pinoy_henyo',label:'Pinoy Henyo',icon:'🇵🇭',minPlayers:2,maxPlayers:10,players:'2–10'}
     );
   }
   const classic=(key)=>classicGames.includes(key);
@@ -6901,7 +6890,7 @@ shPrivateHandleActiveGame=async function(room){
  window.showClassicOnline1v1Lobby=function(game){
   if(!names[game])return showGameCenter();stop();roomCode=null;latest=null;setGameHeader(false);
   const bingo=game==='bingo';
-  document.getElementById('app').innerHTML=`<section class="gc-match-setup"><span class="back" onclick="showGameCenter()">← Back to Game Center</span><h1>${bingo?'🎱':'🇵🇭'} ${names[game]} Online 1v1</h1><p class="muted">Online 1v1 is for exactly two players. Create a room or join your opponent's four-digit code. Party Hub is a separate 3–10 player mode.</p><div class="form-box"><h2>Create Online 1v1 Room</h2><label for="classicOnlineRounds">Number of rounds</label><select id="classicOnlineRounds">${[1,3,5,7,10].map(n=>`<option value="${n}" ${n===3?'selected':''}>${n} round${n===1?'':'s'}</option>`).join('')}</select>${bingo?`<p class="muted">BINGO numbers are called automatically and announced aloud to both players. Each player must click the matching numbers on their own card and call BINGO when they complete a line.</p>`:`<label for="classicOnlineTimer">Timer per round</label><select id="classicOnlineTimer">${[30,45,60,90,120,180].map(n=>`<option value="${n}" ${n===60?'selected':''}>${n} seconds</option>`).join('')}</select>`}<button class="gc-create-button" onclick="createClassicOnline1v1('${game}')">Create Room</button></div><div class="form-box"><h2>Join Online 1v1 Room</h2><label for="classicOnlineJoinCode">4-digit room code</label><input id="classicOnlineJoinCode" maxlength="4" inputmode="numeric" placeholder="1234" oninput="this.value=this.value.replace(/\D/g,'').slice(0,4)"><button onclick="joinClassicOnline1v1('${game}')">Join Room</button></div><p id="classicOnlineStatus" class="arcade-room-status" aria-live="polite"></p></section>`;
+  document.getElementById('app').innerHTML=`<section class="gc-match-setup"><span class="back" onclick="showGameCenter()">← Back to Game Center</span><h1>${bingo?'🎱':'🇵🇭'} ${names[game]} Online 1v1</h1><p class="muted">Online 1v1 is for exactly two players. Create a room or join your opponent's four-digit code. Party Hub is a separate 2–10 player mode.</p><div class="form-box"><h2>Create Online 1v1 Room</h2><label for="classicOnlineRounds">Number of rounds</label><select id="classicOnlineRounds">${[1,3,5,7,10].map(n=>`<option value="${n}" ${n===3?'selected':''}>${n} round${n===1?'':'s'}</option>`).join('')}</select>${bingo?`<p class="muted">BINGO numbers are called automatically and announced aloud to both players. Each player must click the matching numbers on their own card and call BINGO when they complete a line.</p>`:`<label for="classicOnlineTimer">Timer per round</label><select id="classicOnlineTimer">${[30,45,60,90,120,180].map(n=>`<option value="${n}" ${n===60?'selected':''}>${n} seconds</option>`).join('')}</select>`}<button class="gc-create-button" onclick="createClassicOnline1v1('${game}')">Create Room</button></div><div class="form-box"><h2>Join Online 1v1 Room</h2><label for="classicOnlineJoinCode">4-digit room code</label><input id="classicOnlineJoinCode" maxlength="4" inputmode="numeric" placeholder="1234" oninput="this.value=this.value.replace(/\D/g,'').slice(0,4)"><button onclick="joinClassicOnline1v1('${game}')">Join Room</button></div><p id="classicOnlineStatus" class="arcade-room-status" aria-live="polite"></p></section>`;
  };
  window.createClassicOnline1v1=async function(game){const status=document.getElementById('classicOnlineStatus');try{if(!currentUser||currentUser.is_anonymous)throw new Error('Log in with your StudyHub ID to create an Online 1v1 match. Guest accounts cannot create permanent online rooms.');const card=game==='bingo'?makeCard():null;const rounds=Number(document.getElementById('classicOnlineRounds')?.value||3),timer=Number(document.getElementById('classicOnlineTimer')?.value||(game==='bingo'?2:60));const {data,error}=await supabaseClient.rpc('studyhub_classic_1v1_create',{p_game:game,p_player_name:shArcadeName(),p_card:card,p_rounds:rounds,p_timer_seconds:game==='bingo'?60:timer,p_bingo_call_seconds:game==='bingo'?timer:2});if(error)throw error;roomCode=String(data);await openRoom();}catch(e){if(status)status.textContent=e.message||'Could not create the room. Apply the combined StudyHub SQL migration in Supabase.';}};
  window.joinClassicOnline1v1=async function(game){const status=document.getElementById('classicOnlineStatus'),code=(document.getElementById('classicOnlineJoinCode')?.value||'').replace(/\D/g,'');try{if(!currentUser||currentUser.is_anonymous)throw new Error('Log in with your StudyHub ID to join an Online 1v1 match.');if(!/^\d{4}$/.test(code))throw new Error('Enter a valid 4-digit room code.');const {error}=await supabaseClient.rpc('studyhub_classic_1v1_join',{p_code:code,p_player_name:shArcadeName(),p_card:game==='bingo'?makeCard():null,p_rounds:1,p_timer_seconds:60,p_bingo_call_seconds:2});if(error)throw error;roomCode=code;await openRoom();}catch(e){if(status)status.textContent=e.message||'Could not join the room.';}};
@@ -6969,11 +6958,11 @@ shPrivateHandleActiveGame=async function(room){
   try{
    const {data,error}=await supabaseClient.rpc('studyhub_friends_list');if(error)throw error;
    const friends=Array.isArray(data)?data:[];
-   const online=friends.filter(f=>f.is_online);
+   const online=roomType==='party_hub'?friends:friends.filter(f=>f.is_online);
    const html=online.length?online.map(f=>`<label class="sh-invite-friend-row"><input type="checkbox" value="${esc(f.user_id)}"><span>${esc(f.username||f.display_name||'Player')}</span><small>${esc(f.friend_id||'')}</small></label>`).join(''):'<p class="muted">No friends are currently shown as online.</p>';
    const old=document.getElementById('shInvitePicker');if(old)old.remove();
    const modal=document.createElement('div');modal.id='shInvitePicker';modal.className='sh-invite-modal';
-   modal.innerHTML=`<div class="sh-invite-dialog"><button class="secondary" style="float:right" onclick="document.getElementById('shInvitePicker').remove()">Close</button><h2>Invite Friends</h2><p class="muted">Choose online friends to invite to ${esc(gameKey.replaceAll('_',' '))}.</p><div>${html}</div><button class="gc-create-button" onclick="studyHubSendSelectedInvites('${esc(roomCode)}','${esc(gameKey)}','${esc(roomType)}')">Send Invitations</button><p id="shInviteStatus" class="muted"></p></div>`;
+   modal.innerHTML=`<div class="sh-invite-dialog"><button class="secondary" style="float:right" onclick="document.getElementById('shInvitePicker').remove()">Close</button><h2>Invite Friends</h2><p class="muted">Choose friends to invite to ${esc(gameKey.replaceAll('_',' '))}.</p><div>${html}</div><button class="gc-create-button" onclick="studyHubSendSelectedInvites('${esc(roomCode)}','${esc(gameKey)}','${esc(roomType)}')">Send Invitations</button><p id="shInviteStatus" class="muted"></p></div>`;
    document.body.appendChild(modal);
   }catch(e){alert(e.message||'Could not load your friends.');}
  };
@@ -7499,7 +7488,7 @@ shPrivateHandleActiveGame=async function(room){
  }
 
  /* =====================================================================
-    PARTY HUB BINGO (3–10 players)
+    PARTY HUB BINGO (2–10 players)
     ===================================================================== */
  let partyView=null;
  function partyModel(d){
@@ -8192,6 +8181,7 @@ shPrivateHandleActiveGame=async function(room){
   };
  }
 })();
+
 
 </script>
 <script>// Friend tools stay outside the request list so live refreshes preserve drafts.
@@ -9316,6 +9306,7 @@ async function restorePersonal(){
   state.rev=data?.revision||0;
   if(data){
    Object.assign(profile,personalData(data.payload));
+   publishPortrait(state);
    localWrite(frameKey(),Number.isInteger(data.payload.frame)?data.payload.frame:null);
   }else{
    savePersonal();
@@ -9336,7 +9327,7 @@ async function savePersonal(){
    s.dirty=false;
    const {data,error}=await supabaseClient.rpc('sh_save_personal',{p_owner:s.id,p_revision:s.rev,p_payload:{...personalData(profile),frame:hubRead(frameKey(),null)}});
    if(error)throw error;
-   s.rev=data;
+   s.rev=data;publishPortrait(s);
   }
  }catch(e){localWrite(s.key+':unsynced',profile);if(s===personal)hubNotify('Saved locally only. '+(e.message||'Check your connection.'))}
  finally{s.writing=false}
@@ -9348,6 +9339,27 @@ hubStore=function(key,value){
  if(ok)queueMicrotask(savePersonal);
  return ok;
 };
+
+async function publishPortrait(state){
+ const photo=profile.avatar||'';
+ if(state.published===photo||state!==personal)return;
+ try{
+  let thumbnail=null;
+  if(photo){
+   if(!personalData({avatar:photo}).avatar)return;
+   const img=new Image();img.src=photo;await img.decode();
+   const c=document.createElement('canvas');c.width=c.height=96;
+   const ctx=c.getContext('2d'),d=Math.min(img.width,img.height);
+   ctx.fillStyle='#fff';ctx.fillRect(0,0,96,96);
+   ctx.drawImage(img,(img.width-d)/2,(img.height-d)/2,d,d,0,0,96,96);
+   thumbnail=c.toDataURL('image/jpeg',0.8);
+  }
+  if(personal!==state||(profile.avatar||'')!==photo)return;
+  const {error}=await supabaseClient.rpc('sh_set_portrait',{p_owner:state.id,p_photo:thumbnail});
+  if(error)throw error;
+  state.published=photo;
+ }catch(e){console.warn('Portrait sync failed',e.message)}
+}
 
 </script>
 <script>let authNext='',authMessage='';
@@ -10181,6 +10193,34 @@ startWorkspace().catch(()=>{document.getElementById("intro").innerHTML="<strong>
   onlinePlayerIdentity.avatar='';
   const saved=hubStore('studyHubOnlineIdentity',onlinePlayerIdentity);
   closeModal();renderHub();hubNotify(saved?'Profile saved':'Online avatar reset could not be saved.');
+ };
+})();
+
+// Fetch once per seating change, independently of the game polling rate.
+(()=>{
+ const render=renderArcadeRoomState;
+ let seats;
+ renderArcadeRoomState=window.renderArcadeRoomState=function(room){
+  const out=render.apply(this,arguments);
+  const panel=document.querySelector('#app section');
+  if(!room?.code||!panel||!currentUser?.id)return out;
+  const key=[currentUser.id,room.code,room.host_id,room.guest_id,room.status].join('/');
+  if(seats?.key!==key){
+   seats={key,request:supabaseClient.rpc('sh_duel_portraits',{p_code:room.code}).then(({data})=>data).catch(()=>null)};
+  }
+  seats.request.then(images=>{
+   if(!panel.isConnected||seats.key!==key||!Array.isArray(images)||panel.querySelector('.duel-faces'))return;
+   const row=document.createElement('div');row.className='duel-faces';
+   row.style.cssText='display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin:6px auto';
+   images.forEach((src,i)=>{
+    if(!shPrivateAvatar(src))return;
+    const face=document.createElement('img');face.src=src;face.alt='';
+    face.style.cssText='width:36px;height:36px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px';
+    const label=document.createElement('span');label.append(face,i?room.guest_name||'Guest':room.host_name||'Host');row.append(label);
+   });
+   if(row.childElementCount)panel.prepend(row);
+  });
+  return out;
  };
 })();
 
